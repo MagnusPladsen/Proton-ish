@@ -660,11 +660,6 @@ typedef struct {
     char removes[NP_CONF_REC_BUF];
 } np_var_t;
 
-static _Thread_local char g_var_tool[NP_WEBPATCH_BUILDS_MAX][NP_TOOL_NAME_MAX];
-static _Thread_local char g_var_build[NP_WEBPATCH_BUILDS_MAX][NP_TOOL_NAME_MAX];
-static _Thread_local char g_var_arch[NP_WEBPATCH_BUILDS_MAX][NP_TOOL_NAME_MAX];
-static _Thread_local size_t g_var_tools;
-
 typedef struct {
     char tool[NP_WEBPATCH_BUILDS_MAX][NP_TOOL_NAME_MAX];
     char build[NP_WEBPATCH_BUILDS_MAX][NP_TOOL_NAME_MAX];
@@ -672,39 +667,34 @@ typedef struct {
     size_t count;
 } var_tools_t;
 
-static pthread_mutex_t g_live_tools_lock = PTHREAD_MUTEX_INITIALIZER;
-static var_tools_t g_live_tools;
+static _Thread_local var_tools_t g_var_vt;
+
+static void var_tools_fill(var_tools_t *vt, const char *const *names, const char *const *builds,
+                           const char *const *archs, size_t count) {
+    vt->count = 0;
+    for (size_t i = 0; i < count && vt->count < NP_WEBPATCH_BUILDS_MAX; i++) {
+        if (!names[i] || !*names[i] || !builds[i] || !*builds[i]) continue;
+        if (!is_tool_name(names[i]) || !is_tool_name(builds[i])) continue;
+        snprintf(vt->tool[vt->count], NP_TOOL_NAME_MAX, "%s", names[i]);
+        snprintf(vt->build[vt->count], NP_TOOL_NAME_MAX, "%s", builds[i]);
+        snprintf(vt->arch[vt->count], NP_TOOL_NAME_MAX, "%s", archs && archs[i] ? archs[i] : "");
+        vt->count++;
+    }
+}
 
 void np_webpatch_set_tool_builds(const char *const *names, const char *const *builds,
                                  const char *const *archs, size_t count) {
-    g_var_tools = 0;
     if (!g_var_pinned) g_var_done = 0;
-    for (size_t i = 0; i < count && g_var_tools < NP_WEBPATCH_BUILDS_MAX; i++) {
-        if (!names[i] || !*names[i] || !builds[i] || !*builds[i]) continue;
-        if (!is_tool_name(names[i]) || !is_tool_name(builds[i])) continue;
-        snprintf(g_var_tool[g_var_tools], NP_TOOL_NAME_MAX, "%s", names[i]);
-        snprintf(g_var_build[g_var_tools], NP_TOOL_NAME_MAX, "%s", builds[i]);
-        snprintf(g_var_arch[g_var_tools], NP_TOOL_NAME_MAX, "%s",
-                 archs && archs[i] ? archs[i] : "");
-        g_var_tools++;
-    }
-    pthread_mutex_lock(&g_live_tools_lock);
-    for (size_t t = 0; t < g_var_tools; t++) {
-        memcpy(g_live_tools.tool[t], g_var_tool[t], NP_TOOL_NAME_MAX);
-        memcpy(g_live_tools.build[t], g_var_build[t], NP_TOOL_NAME_MAX);
-        memcpy(g_live_tools.arch[t], g_var_arch[t], NP_TOOL_NAME_MAX);
-    }
-    g_live_tools.count = g_var_tools;
-    pthread_mutex_unlock(&g_live_tools_lock);
+    var_tools_fill(&g_var_vt, names, builds, archs, count);
     // They passed is_tool_name, so they need no escaping.
-    np_js_t j = js_alloc(g_var_tools * (2 * NP_TOOL_NAME_MAX + 8) + 3);
+    np_js_t j = js_alloc(g_var_vt.count * (2 * NP_TOOL_NAME_MAX + 8) + 3);
     js_put(&j, "[", 1);
-    for (size_t i = 0; i < g_var_tools; i++) {
+    for (size_t i = 0; i < g_var_vt.count; i++) {
         if (i) js_put(&j, ",", 1);
         js_put(&j, "[\"", 2);
-        js_puts(&j, g_var_tool[i]);
+        js_puts(&j, g_var_vt.tool[i]);
         js_put(&j, "\",\"", 3);
-        js_puts(&j, g_var_build[i]);
+        js_puts(&j, g_var_vt.build[i]);
         js_put(&j, "\"]", 2);
     }
     js_put(&j, "]", 1);
@@ -824,14 +814,26 @@ static int var_has(const char *packed, const char *want) {
 
 // The rule np_variant_fits in compat_run.sh applies, read from the top of src: files there
 // land in dst, and each folder lands where dst has one of the same name. A folder named
-// for an architecture only counts for the runner that runs it, and a tree naming any
-// architecture has to land one this runner runs, or arm64 Wine would get x86_64 files.
+// for an architecture only counts for the runner that runs it, or for FEX if it is i386 and
+// dst has no arm64 folder, and a tree naming any architecture has to land one that counts.
 static int var_fits(const np_var_t *v, const char *runner, const char *arch) {
     char path[2048], at[2048];
     struct dirent *de;
     struct stat st;
     DIR *d;
-    int lands = 0, named = 0, matched = 0;
+    int lands = 0, named = 0, matched = 0, native = 0;
+
+    // CrossOver's lib/dxvk has no arm64 folder, FEX only loads its i386 DLLs
+    if (snprintf(at, sizeof(at), "%s/" NP_RUNNER_FOLDER "/%s", runner, v->dst) < (int)sizeof(at)
+        && (d = opendir(at))) {
+        while ((de = readdir(d))) {
+            const char *a = var_arch_of(de->d_name);
+            if (de->d_name[0] == '.' || !a || strcmp(a, arch) != 0) continue;
+            if (snprintf(path, sizeof(path), "%s/%s", at, de->d_name) < (int)sizeof(path)
+                && var_is_dir(path)) native = 1;
+        }
+        closedir(d);
+    }
 
     if (!(d = opendir(v->src))) return 0;
     while ((de = readdir(d))) {
@@ -851,7 +853,9 @@ static int var_fits(const np_var_t *v, const char *runner, const char *arch) {
         if (here) lands = 1;
         if ((a = var_arch_of(de->d_name))) {
             named = 1;
-            if (here && strcmp(a, arch) == 0) matched = 1;
+            if (here && (strcmp(a, arch) == 0
+                         || (!native && strcmp(arch, "aarch64") == 0 && strcmp(a, "i386") == 0)))
+                matched = 1;
         }
     }
     closedir(d);
@@ -1088,12 +1092,7 @@ static void var_build(void) {
     g_var_done = 1;
     set_input(IN_VARS, NULL);
     if (!vt) return;
-    for (size_t t = 0; t < g_var_tools; t++) {
-        memcpy(vt->tool[t], g_var_tool[t], NP_TOOL_NAME_MAX);
-        memcpy(vt->build[t], g_var_build[t], NP_TOOL_NAME_MAX);
-        memcpy(vt->arch[t], g_var_arch[t], NP_TOOL_NAME_MAX);
-    }
-    vt->count = g_var_tools;
+    *vt = g_var_vt;
     set_input(IN_VARS, var_rows(getenv("HOME"), vt, 0));
     free(vt);
 }
@@ -1130,16 +1129,15 @@ static int out_json_keys(np_out_t *o, const char *js) {
     return 1;
 }
 
-char *np_webpatch_live_json(void) {
+char *np_webpatch_live_json(const char *const *names, const char *const *builds,
+                            const char *const *archs, size_t count) {
     const char *home = getenv("HOME");
     var_tools_t *vt = calloc(1, sizeof(*vt));
     char *ready = NULL, *rows = NULL, *vars = NULL, *ret = NULL;
     np_out_t o = { 0 };
 
     if (!home || !vt) goto done;
-    pthread_mutex_lock(&g_live_tools_lock);
-    *vt = g_live_tools;
-    pthread_mutex_unlock(&g_live_tools_lock);
+    var_tools_fill(vt, names, builds, archs, count);
     if (!feat_rows(home, &ready, &rows) || !(vars = var_rows(home, vt, 1))) goto done;
     if (!out_put(&o, "{\"s\":", 5) || !out_put(&o, show_all_on(home) ? "1" : "0", 1)
         || !out_put(&o, ",\"r\":", 5) || !out_put(&o, ready, strlen(ready))
@@ -1369,6 +1367,8 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     ".DesktopUI .MSCXSetBtn,.MSCXSetBtn.DesktopUI{color:#dfe3e6;background-color:rgba(59,63,72,.5);" \
     "padding:8px 14px;font-size:13px;line-height:18px}" \
     "@media(prefers-contrast: more){.DesktopUI .MSCXSetBtn,.MSCXSetBtn.DesktopUI{background:#000;color:#fff}}" \
+    ".DesktopUI .MSCXPanel button[role=combobox].DialogButton{padding:8px 14px;" \
+    "font-size:13px!important;line-height:18px!important}" \
     ".MSCXBtns{display:flex;gap:8px}" \
     ".MSCXBtn{background:#3d4450;color:#fff;border:none;border-radius:2px;padding:6px 14px;" \
     "font-size:14px;cursor:pointer}.MSCXBtn:hover{background:#4c5361}" \
@@ -1552,6 +1552,9 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "const npRows=ours?MSCXFeat:MSCXFeat.filter(f=>!f.rn&&(f.ty" \
     "?/^NOTPROTON_ENV_/.test(f.k):f.rq||(f.ev||[]).length))," \
     "npBody=[npCx&&head," \
+    "npCx&&app>=2147483648&&fex&&(0," RT ".jsx)(" BARREL ".XY,{label:npL(\"Steam Overlay\",\"Steam Overlay\",\"Steam Overlay\")," \
+    "children:(0," RT ".jsx)(" BARREL ".Yh,{className:\"MSCXRow\",label:npL(\"Enable Steam Overlay and Steam Input for non-Steam games\",\"Enable Steam Overlay and Steam Input for non-Steam games\",\"Enable Steam Overlay and Steam Input for non-Steam games\")," \
+    "checked:\"1\"===G(\"NOTPROTON_FEX_OVERLAY\"),onChange:v=>s([[\"NOTPROTON_FEX_OVERLAY\",v?\"1\":\"\"]])},\"NOTPROTON_FEX_OVERLAY\")},\"ovl\")," \
     "npCx&&(0," RT ".jsxs)(" BARREL ".XY,{label:npL(\"Graphics\",\"图形\",\"Grafica\"),children:[" \
     "(0," RT ".jsx)(" BARREL ".m,{rgOptions:B,selectedOption:b," \
     "onChange:v=>s([[\"CX_GRAPHICS_BACKEND\",w(\"CX_GRAPHICS_BACKEND\",v.data||\"auto\",\"auto\")]]" \

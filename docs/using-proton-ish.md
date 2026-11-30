@@ -74,9 +74,11 @@ Steam launches (a mod launcher, say), optionally from another folder.
   it through Steam, as the Play button does, so Steam's sign-in, cloud saves and overlay still apply.
 - **No Valve Anti-Cheat.** VAC is not supported (Proton does not support it either). VAC games start in insecure
   mode and cannot join secure matchmaking.
-- **No NTFS.** Games on an NTFS volume (third-party NTFS drivers included) are not supported, as in NotProton.
-- **Controllers** go through Steam Input the way NotProton routes them; Proton-ish has not characterised them beyond
-  a game launching. If a controller is seen twice or not at all, try the game's **Disable hidraw** option in its
+- **NTFS and exFAT.** Games can live on an exFAT drive. On NTFS, Tuxera NTFS has a bug that can corrupt data; if you
+  need to write to NTFS volumes, NotProton's testing found Paragon NTFS works better.
+- **Controllers** go through Steam Input the way NotProton routes them, rumble included (turn it off with **Enable
+  support for Rumble/Haptics when using Steam Input** on the Status screen). Proton-ish has not characterised them
+  beyond a game launching. If a controller is seen twice or not at all, try the game's **Disable hidraw** option in its
   Proton-ish settings, and report what you see.
 - **Languages.** The app is in English, Italian and Simplified Chinese. Some of the strings Proton-ish adds
   (Highball, engines, licences, game fixes) still show in English in Italian until someone translates them.
