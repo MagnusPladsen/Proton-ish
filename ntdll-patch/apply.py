@@ -37,6 +37,13 @@ PAYLOAD_BY_CLEAN_SHA = {
     # r25 (engine build 0024) carries r19's payloads byte for byte
     "e606762e531e8d749cb4075a3fea2ba063f4833dad9903074ec1762f91efc1a3": "detour2-hb-r19.bin",
     "54137f366a4f15403d9eecbbf3ce575b3129251e2eebdad125b55bd4b532e5ce": "detour32-hb-r19.bin",
+    # r31, r33 and r35 (engine builds 0025, 0030 and ee1609f037b7) hook at the same offsets
+    "4dbe6a8b3e7ee1c1e7f593befd14e01913199da833dd699da966be2026daae2a": "detour2-hb-r31.bin",
+    "b98710ce125d7e270db1e88654bab81e672830b0bffdfccc848cd991b32b4b6f": "detour32-hb-r31.bin",
+    "568eb83a945ceb7eedbb7a095bb52aa82d29eca0ffc062109151699043b29aa0": "detour2-hb-r31.bin",
+    "2d9e886c6ab50df2846a589cfd3595ab5e267e293efbc03decbbd7d30ffd0a6b": "detour32-hb-r31.bin",
+    "0c93a896a420ffee6d34b13b536f93dd523e6ba60fa351c9728fe4f03299829a": "detour2-hb-r31.bin",
+    "a022a75b75e26f5613a22646ceadf6f6c4fa54b1f67dd5d312f82412602f72a7": "detour32-hb-r31.bin",
 }
 
 KNOWN_MACHINES = (0x8664, 0x14c, 0xaa64)

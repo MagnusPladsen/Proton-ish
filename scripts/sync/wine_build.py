@@ -206,7 +206,8 @@ def pin_build_ntdll(text, old_clean, engine, build, hashes, note):
     text = insert_after(text, re.search(r"^HB_%s_PATCHED_I386=.*\n" % prefix, text, re.M)[0], f"# {note}\n" + variables)
     detect = re.search(r'^( +)"\$HB_%s_CLEAN_X86_64"\)( +)echo %s; return 0 ;;\n' % (prefix, old_flavor), text, re.M)
     text = insert_after(text, detect[0], detect[0].replace(f"HB_{prefix}_", f"{var}_").replace(f"echo {old_flavor};", f"echo {flavor};"))
-    text = text.replace(f"{old_flavor}, fex,", f"{old_flavor}, {flavor}, fex,", 1)
+    # The new flavor goes last among the Highball ones, just before the FEX flavors
+    text = text.replace(", fex,", f", {flavor}, fex,", 1)
     tools = re.search(r"^    %s\)( +)tools=.*\n" % re.escape(old_flavor), text, re.M)[0]
     text = insert_after(text, tools, re.sub(r"BUILD=\S+ ;;", f"BUILD={engine} ;;", tools.replace(f"{old_flavor})", f"{flavor})")))
     case = re.search(r"^    %s\)\n(?:        .*\n)+?        ;;\n" % re.escape(old_flavor), text, re.M)[0]

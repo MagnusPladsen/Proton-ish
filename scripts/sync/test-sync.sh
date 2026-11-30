@@ -554,7 +554,7 @@ has "build-ntdll.sh knows the clean hash" "^HB_0025_CLEAN_X86_64=$A$" "$(wbfile 
 has "and the patched one" "^HB_0025_PATCHED_I386=$D$" "$(wbfile ntdll-patch/build-ntdll.sh)"
 is "and has the flavor in its tools and patch cases" "2" "$(grep -c '^    hb-0025)' "$(wbfile ntdll-patch/build-ntdll.sh)")"
 has "and detects it" 'echo hb-0025; return 0 ;;' "$(wbfile ntdll-patch/build-ntdll.sh)"
-has "and offers it" 'hb-r25, hb-0025, fex' "$(wbfile ntdll-patch/build-ntdll.sh)"
+has "and offers it" ', hb-0025, fex,' "$(wbfile ntdll-patch/build-ntdll.sh)"
 if sh -n "$(wbfile ntdll-patch/build-ntdll.sh)" && { ! command -v shellcheck >/dev/null || shellcheck "$(wbfile ntdll-patch/build-ntdll.sh)"; }; then ok "the edited build-ntdll.sh still lints"; else bad "the edited build-ntdll.sh still lints" "clean" "errors"; fi
 has "NtdllPatcher names a table after the build" '^    static let highballBuild0025 = highballBuild0024$' "$(wbfile app/Sources/NotProtonApp/Model/NtdllPatcher.swift)"
 has "and gives the engine that table" '^        "x64-crossover26.3-r90": highballBuild0025,$' "$(wbfile app/Sources/NotProtonApp/Model/NtdllPatcher.swift)"

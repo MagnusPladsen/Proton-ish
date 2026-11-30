@@ -415,6 +415,65 @@ enum SupportedRunners {
             ],
             runtime: .highball
         ),
+        // r31, r33 and r35 are Wine builds 0025, 0030 and ee1609f037b7, patched with r31's payloads. They
+        // sit before r29 so r29 stays the engine Proton-ish downloads until a game has run on them.
+        RunnerBuild(
+            bundleVersion: "x64-crossover26.3-r31",
+            releaseVersion: "r31",
+            flavor: nil,
+            loaderSHA256: "8b876910aa7948d5ffecfe2838ba519150b3f4149e35a418c47ac2f17a98155a",
+            cleanNtdll: [
+                .x86_64Windows: "4dbe6a8b3e7ee1c1e7f593befd14e01913199da833dd699da966be2026daae2a",
+                .i386Windows: "b98710ce125d7e270db1e88654bab81e672830b0bffdfccc848cd991b32b4b6f",
+            ],
+            patchedNtdll: [
+                .x86_64Windows: "a59baf0d6cba1ec531fe23ddfae42cbe439ff1542dcc8811bd7fdb9ebf7a3672",
+                .i386Windows: "d61eb1ab745d2005393d181cc742bb3c64d0e8f01b53e456bb14bf84434cdbbf",
+            ],
+            tools: [
+                CompatTool(name: "protonish-highball-x64-crossover26.3-r31", flavor: .rosetta,
+                           display: "Highball Wine 11 (r31)"),
+            ],
+            runtime: .highball
+        ),
+        RunnerBuild(
+            bundleVersion: "x64-crossover26.3-r33",
+            releaseVersion: "r33",
+            flavor: nil,
+            loaderSHA256: "6c0d2cb7c628244cf50e2d742915bac7dd008bf9f75eda07e624793329f40093",
+            cleanNtdll: [
+                .x86_64Windows: "568eb83a945ceb7eedbb7a095bb52aa82d29eca0ffc062109151699043b29aa0",
+                .i386Windows: "2d9e886c6ab50df2846a589cfd3595ab5e267e293efbc03decbbd7d30ffd0a6b",
+            ],
+            patchedNtdll: [
+                .x86_64Windows: "2cd5b57fb3f831943b9d5860ab654569e31277a3ef5899c845c14c47a5a385d9",
+                .i386Windows: "d38f07308581bb706899274d433f5011a386160faf425b93ef7d48f6b5b77135",
+            ],
+            tools: [
+                CompatTool(name: "protonish-highball-x64-crossover26.3-r33", flavor: .rosetta,
+                           display: "Highball Wine 11 (r33)"),
+            ],
+            runtime: .highball
+        ),
+        RunnerBuild(
+            bundleVersion: "x64-crossover26.3-r35",
+            releaseVersion: "r35",
+            flavor: nil,
+            loaderSHA256: "b6ca2bb01abee86040b6fa3bba87a953a1a5fb3db8a922013e753d7afd463c14",
+            cleanNtdll: [
+                .x86_64Windows: "0c93a896a420ffee6d34b13b536f93dd523e6ba60fa351c9728fe4f03299829a",
+                .i386Windows: "a022a75b75e26f5613a22646ceadf6f6c4fa54b1f67dd5d312f82412602f72a7",
+            ],
+            patchedNtdll: [
+                .x86_64Windows: "c9adc0809d1f55680a48e2a2545e0f3ce8ea9ae4fee9b2f70fdac944c5d5cfc3",
+                .i386Windows: "0ee198283b236370c53fb6e4b441b772fca6ee88468b9faa2979e6dd70347257",
+            ],
+            tools: [
+                CompatTool(name: "protonish-highball-x64-crossover26.3-r35", flavor: .rosetta,
+                           display: "Highball Wine 11 (r35)"),
+            ],
+            runtime: .highball
+        ),
         // x64-crossover26.3-r29 ships x64-crossover26.3-r28's Wine build; pinned by scripts/sync/pin-engines.sh
         RunnerBuild(
             bundleVersion: "x64-crossover26.3-r29",

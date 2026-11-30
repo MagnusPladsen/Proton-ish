@@ -42,6 +42,8 @@ let package = Package(
                 .copy("Resources/detour32-cx26.bin"),
                 .copy("Resources/detour2-hb-r19.bin"),
                 .copy("Resources/detour32-hb-r19.bin"),
+                .copy("Resources/detour2-hb-r31.bin"),
+                .copy("Resources/detour32-hb-r31.bin"),
                 .copy("Resources/detour2-41069.bin"),
                 .copy("Resources/detour32-41069.bin"),
                 .copy("Resources/detour2-fex-41069.bin"),

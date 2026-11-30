@@ -78,6 +78,48 @@ PINNED = {
          'exports': {'LdrGetDllHandle': 0x7bc12900, 'LdrLoadDll': 0x7bc134a0,
                      'NtProtectVirtualMemory': 0x7bc0d584, 'NtOpenFile': 0x7bc0d3b4,
                      'NtReadFile': 0x7bc0d0e4, 'NtClose': 0x7bc0d174}},
+    # x64-crossover26.3-r31 (Wine 11.0, CrossOver 26.3 sources, engine build 0025): r31's offsets and payloads
+    '4dbe6a8b3e7ee1c1e7f593befd14e01913199da833dd699da966be2026daae2a':
+        {'hookRVA': 0x485f3, 'stolen': '4883bc24f000000000', 'caveRVA': 0x7a3e0, 'caveSize': 3104,
+         'wm': 'r15', 'resume': 0x485fc, 'load_path': 0xd0,
+         'payload': '9a0968cf01603e58d9f2f08d62ab94dbaa4d2faca89430118e25001bf9a5b8bf',
+         'exports': {'LdrGetDllHandle': 0x170014fe0, 'LdrLoadDll': 0x170015b50,
+                     'NtProtectVirtualMemory': 0x17000f380}},
+    'b98710ce125d7e270db1e88654bab81e672830b0bffdfccc848cd991b32b4b6f':
+        {'hookRVA': 0x46b50, 'stolen': 'f645bc017526', 'caveRVA': 0xb1000, 'caveSize': 4096,
+         'resume': 0x46b56, 'wm': 'ebx', 'load_path': -0x54,
+         'payload': 'f3c168ed743bd8e7cc477b4fd96c7219b22e40c76190938d301023c7a8cefb1e',
+         'exports': {'LdrGetDllHandle': 0x7bc12db0, 'LdrLoadDll': 0x7bc13950,
+                     'NtProtectVirtualMemory': 0x7bc0d584, 'NtOpenFile': 0x7bc0d3b4,
+                     'NtReadFile': 0x7bc0d0e4, 'NtClose': 0x7bc0d174}},
+    # x64-crossover26.3-r33 (Wine 11.0, CrossOver 26.3 sources, engine build 0030): r31's offsets and payloads
+    '568eb83a945ceb7eedbb7a095bb52aa82d29eca0ffc062109151699043b29aa0':
+        {'hookRVA': 0x485f3, 'stolen': '4883bc24f000000000', 'caveRVA': 0x7a3e0, 'caveSize': 3104,
+         'wm': 'r15', 'resume': 0x485fc, 'load_path': 0xd0,
+         'payload': '9a0968cf01603e58d9f2f08d62ab94dbaa4d2faca89430118e25001bf9a5b8bf',
+         'exports': {'LdrGetDllHandle': 0x170014fe0, 'LdrLoadDll': 0x170015b50,
+                     'NtProtectVirtualMemory': 0x17000f380}},
+    '2d9e886c6ab50df2846a589cfd3595ab5e267e293efbc03decbbd7d30ffd0a6b':
+        {'hookRVA': 0x46b50, 'stolen': 'f645bc017526', 'caveRVA': 0xb1000, 'caveSize': 4096,
+         'resume': 0x46b56, 'wm': 'ebx', 'load_path': -0x54,
+         'payload': 'f3c168ed743bd8e7cc477b4fd96c7219b22e40c76190938d301023c7a8cefb1e',
+         'exports': {'LdrGetDllHandle': 0x7bc12db0, 'LdrLoadDll': 0x7bc13950,
+                     'NtProtectVirtualMemory': 0x7bc0d584, 'NtOpenFile': 0x7bc0d3b4,
+                     'NtReadFile': 0x7bc0d0e4, 'NtClose': 0x7bc0d174}},
+    # x64-crossover26.3-r35 (Wine 11.0, CrossOver 26.3 sources, engine build ee1609f037b7): r31's offsets and payloads
+    '0c93a896a420ffee6d34b13b536f93dd523e6ba60fa351c9728fe4f03299829a':
+        {'hookRVA': 0x485f3, 'stolen': '4883bc24f000000000', 'caveRVA': 0x7a3e0, 'caveSize': 3104,
+         'wm': 'r15', 'resume': 0x485fc, 'load_path': 0xd0,
+         'payload': '9a0968cf01603e58d9f2f08d62ab94dbaa4d2faca89430118e25001bf9a5b8bf',
+         'exports': {'LdrGetDllHandle': 0x170014fe0, 'LdrLoadDll': 0x170015b50,
+                     'NtProtectVirtualMemory': 0x17000f380}},
+    'a022a75b75e26f5613a22646ceadf6f6c4fa54b1f67dd5d312f82412602f72a7':
+        {'hookRVA': 0x46b50, 'stolen': 'f645bc017526', 'caveRVA': 0xb1000, 'caveSize': 4096,
+         'resume': 0x46b56, 'wm': 'ebx', 'load_path': -0x54,
+         'payload': 'f3c168ed743bd8e7cc477b4fd96c7219b22e40c76190938d301023c7a8cefb1e',
+         'exports': {'LdrGetDllHandle': 0x7bc12db0, 'LdrLoadDll': 0x7bc13950,
+                     'NtProtectVirtualMemory': 0x7bc0d584, 'NtOpenFile': 0x7bc0d3b4,
+                     'NtReadFile': 0x7bc0d0e4, 'NtClose': 0x7bc0d174}},
     '7823d71fbce6c9947163bf8b96beb299eabb02878245bcaf6759f2a22e81f071':
         {'caveRVA': 0xf1185, 'caveSize': 61051,
          # This image carries the loader twice, once for the native side and once for the
