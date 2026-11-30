@@ -31,6 +31,19 @@ HB_R25_CLEAN_X86_64=e606762e531e8d749cb4075a3fea2ba063f4833dad9903074ec1762f91ef
 HB_R25_CLEAN_I386=54137f366a4f15403d9eecbbf3ce575b3129251e2eebdad125b55bd4b532e5ce
 HB_R25_PATCHED_X86_64=e51f33124c32f313cb41fc1343631dc0dd779cbdd6030284b57d2ead91ec9163
 HB_R25_PATCHED_I386=42226e3ec91aee673583e4564571305e8b4c3125158345f6fff51a8705ba48a8
+# r31 (engine build 0025), r33 (0030) and r35 (ee1609f037b7) hook at the same offsets and take r31's payloads
+HB_R31_CLEAN_X86_64=4dbe6a8b3e7ee1c1e7f593befd14e01913199da833dd699da966be2026daae2a
+HB_R31_CLEAN_I386=b98710ce125d7e270db1e88654bab81e672830b0bffdfccc848cd991b32b4b6f
+HB_R31_PATCHED_X86_64=a59baf0d6cba1ec531fe23ddfae42cbe439ff1542dcc8811bd7fdb9ebf7a3672
+HB_R31_PATCHED_I386=d61eb1ab745d2005393d181cc742bb3c64d0e8f01b53e456bb14bf84434cdbbf
+HB_R33_CLEAN_X86_64=568eb83a945ceb7eedbb7a095bb52aa82d29eca0ffc062109151699043b29aa0
+HB_R33_CLEAN_I386=2d9e886c6ab50df2846a589cfd3595ab5e267e293efbc03decbbd7d30ffd0a6b
+HB_R33_PATCHED_X86_64=2cd5b57fb3f831943b9d5860ab654569e31277a3ef5899c845c14c47a5a385d9
+HB_R33_PATCHED_I386=d38f07308581bb706899274d433f5011a386160faf425b93ef7d48f6b5b77135
+HB_R35_CLEAN_X86_64=0c93a896a420ffee6d34b13b536f93dd523e6ba60fa351c9728fe4f03299829a
+HB_R35_CLEAN_I386=a022a75b75e26f5613a22646ceadf6f6c4fa54b1f67dd5d312f82412602f72a7
+HB_R35_PATCHED_X86_64=c9adc0809d1f55680a48e2a2545e0f3ce8ea9ae4fee9b2f70fdac944c5d5cfc3
+HB_R35_PATCHED_I386=0ee198283b236370c53fb6e4b441b772fca6ee88468b9faa2979e6dd70347257
 
 FEX_CLEAN_X86_64=f4fa556a3dc20f6e966a803f5de554359227a61a24cd5b5a2ad88a427ceeec58
 FEX_CLEAN_I386=09474795d6f306163cebab6429819999fcff50e07dbc4b067a90ec4f74a3a7d7
@@ -107,10 +120,13 @@ flavor_of() {
             "$CX26_CLEAN_X86_64")         echo cx26; return 0 ;;
             "$HB_R19_CLEAN_X86_64")       echo hb-r19; return 0 ;;
             "$HB_R25_CLEAN_X86_64")       echo hb-r25; return 0 ;;
+            "$HB_R31_CLEAN_X86_64")       echo hb-r31; return 0 ;;
+            "$HB_R33_CLEAN_X86_64")       echo hb-r33; return 0 ;;
+            "$HB_R35_CLEAN_X86_64")       echo hb-r35; return 0 ;;
         esac
     done
     die "no ntdll under $CX_ROOT/lib/wine matches a pinned build
-       pass FLAVOR=rosetta, rosetta-41069, rosetta-41073, rosetta-41303, cx26, hb-r19, hb-r25, fex, fex-41069, fex-41073 or fex-41303 to choose the pins anyway"
+       pass FLAVOR=rosetta, rosetta-41069, rosetta-41073, rosetta-41303, cx26, hb-r19, hb-r25, hb-r31, hb-r33, hb-r35, fex, fex-41069, fex-41073 or fex-41303 to choose the pins anyway"
 }
 
 if [ -z "${FLAVOR:-}" ]; then
@@ -125,6 +141,9 @@ case "$FLAVOR" in
     cx26)          tools="x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc"; BUILD=26.3.0.39832 ;;
     hb-r19)        tools="x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc"; BUILD=x64-crossover26.3-r19 ;;
     hb-r25)        tools="x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc"; BUILD=x64-crossover26.3-r25 ;;
+    hb-r31)        tools="x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc"; BUILD=x64-crossover26.3-r31 ;;
+    hb-r33)        tools="x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc"; BUILD=x64-crossover26.3-r33 ;;
+    hb-r35)        tools="x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc"; BUILD=x64-crossover26.3-r35 ;;
     fex)           tools="x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc clang ld.lld"
                    BUILD=27.0.0.40921-fex ;;
     fex-41069)     tools="x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc clang ld.lld"
@@ -133,7 +152,7 @@ case "$FLAVOR" in
                    BUILD=27.0.0.41073-fex ;;
     fex-41303)     tools="x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc clang ld.lld"
                    BUILD=27.0.0.41303-fex ;;
-    *)             die "unknown flavor $FLAVOR, expected rosetta, rosetta-41069, rosetta-41073, rosetta-41303, cx26, hb-r19, hb-r25, fex, fex-41069, fex-41073 or fex-41303" ;;
+    *)             die "unknown flavor $FLAVOR, expected rosetta, rosetta-41069, rosetta-41073, rosetta-41303, cx26, hb-r19, hb-r25, hb-r31, hb-r33, hb-r35, fex, fex-41069, fex-41073 or fex-41303" ;;
 esac
 
 for t in $tools; do
@@ -205,6 +224,27 @@ case "$FLAVOR" in
             "$HB_R25_CLEAN_X86_64" "$HB_R25_PATCHED_X86_64"
         patch_one i386-windows   build32.sh hb-r19 detour32-hb-r19.bin \
             "$HB_R25_CLEAN_I386"   "$HB_R25_PATCHED_I386"
+        ;;
+    hb-r31)
+        ARCHES="x86_64-windows i386-windows"
+        patch_one x86_64-windows build.sh   hb-r31 detour2-hb-r31.bin \
+            "$HB_R31_CLEAN_X86_64" "$HB_R31_PATCHED_X86_64"
+        patch_one i386-windows   build32.sh hb-r31 detour32-hb-r31.bin \
+            "$HB_R31_CLEAN_I386"   "$HB_R31_PATCHED_I386"
+        ;;
+    hb-r33)
+        ARCHES="x86_64-windows i386-windows"
+        patch_one x86_64-windows build.sh   hb-r31 detour2-hb-r31.bin \
+            "$HB_R33_CLEAN_X86_64" "$HB_R33_PATCHED_X86_64"
+        patch_one i386-windows   build32.sh hb-r31 detour32-hb-r31.bin \
+            "$HB_R33_CLEAN_I386"   "$HB_R33_PATCHED_I386"
+        ;;
+    hb-r35)
+        ARCHES="x86_64-windows i386-windows"
+        patch_one x86_64-windows build.sh   hb-r31 detour2-hb-r31.bin \
+            "$HB_R35_CLEAN_X86_64" "$HB_R35_PATCHED_X86_64"
+        patch_one i386-windows   build32.sh hb-r31 detour32-hb-r31.bin \
+            "$HB_R35_CLEAN_I386"   "$HB_R35_PATCHED_I386"
         ;;
     fex)
         # The FEX build ships a version of Wine that runs through Rosetta as well as

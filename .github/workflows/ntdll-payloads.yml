@@ -1,0 +1,75 @@
+name: ntdll payloads
+
+# Builds detour payloads for Highball Wine builds with Homebrew's mingw-w64, the toolchain the
+# pinned payloads were verified with, so a new engine can be pinned without a Mac at hand. It
+# first rebuilds r19's pinned payloads as a control, then builds each engine listed below and
+# uploads the payloads, patched ntdlls and resolve.py reports as an artifact.
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/ntdll-payloads.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  payloads:
+    name: build ntdll payloads
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      ENGINES: |
+        hb-r19 https://github.com/gauthierpiarrette/highball-engine/releases/download/engine-wine-11.0-20261005T184024Z-0019-forza-trial/engine-wine-11.0-20261005T184024Z-0019-forza-trial.tar.gz
+        hb-r31 https://github.com/gauthierpiarrette/highball-engine/releases/download/engine-wine-11.0-20261104T101332Z-wine11-sse-0025-0029-concrt140/engine-wine-11.0-20261104T101332Z-wine11-sse-0025-0029-concrt140.tar.gz
+        hb-r33 https://github.com/gauthierpiarrette/highball-engine/releases/download/engine-wine-11.0-20261112T101620Z-gst-rpath-0030/engine-wine-11.0-20261112T101620Z-gst-rpath-0030.tar.gz
+        hb-r35 https://github.com/gauthierpiarrette/highball-engine/releases/download/engine-wine-11.0-20261114T185735Z-fiber-mirror-switch/engine-wine-11.0-20261114T185735Z-fiber-mirror-switch.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the toolchain
+        run: |
+          brew install mingw-w64
+          x86_64-w64-mingw32-gcc --version | head -1
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python3" -m pip install --quiet capstone==5.0.9
+
+      - name: Build the payloads
+        run: |
+          export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          echo "$ENGINES" | while read -r name url; do
+            [ -n "$name" ] || continue
+            echo "== $name"
+            dir="$RUNNER_TEMP/$name"
+            mkdir -p "$dir"
+            curl -fsSL --retry 3 "$url" | tar -xz -C "$dir" '*/x86_64-windows/ntdll.dll' '*/i386-windows/ntdll.dll'
+            x64=$(find "$dir" -path '*x86_64-windows/ntdll.dll')
+            x86=$(find "$dir" -path '*i386-windows/ntdll.dll')
+            mkdir -p "$out/$name"
+            cp "$x64" "$out/$name/clean-x86_64.dll"
+            cp "$x86" "$out/$name/clean-i386.dll"
+            (cd ntdll-patch
+             python3 resolve.py "$x64" > "$out/$name/resolve-x86_64.txt" 2>&1 || true
+             python3 resolve.py "$x86" > "$out/$name/resolve-i386.txt" 2>&1 || true
+             ./build.sh "$x64" "$name" | tee "$out/$name/build-x86_64.txt"
+             ./build32.sh "$x86" "$name" | tee "$out/$name/build-i386.txt"
+             cp "detour2-$name.bin" "detour32-$name.bin" "$out/$name/"
+             python3 apply.py "$x64" "$out/$name/patched-x86_64.dll" "detour2-$name.bin" > /dev/null
+             python3 apply.py "$x86" "$out/$name/patched-i386.dll" "detour32-$name.bin" > /dev/null)
+            (cd "$out/$name" && shasum -a 256 ./*.bin ./*.dll | tee sha256.txt)
+          done
+          # The payloads are small; print them so they can be taken from the log as well
+          for f in "$out"/*/detour*.bin; do
+            echo "payload ${f#"$out"/} $(base64 < "$f" | tr -d '\n')"
+          done
+          for f in detour2 detour32; do
+            cmp "$out/hb-r19/$f-hb-r19.bin" "app/Sources/NotProtonApp/Resources/$f-hb-r19.bin" \
+              && echo "control: $f-hb-r19.bin reproduces the pinned payload"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ntdll-payloads
+          path: ${{ runner.temp }}/out

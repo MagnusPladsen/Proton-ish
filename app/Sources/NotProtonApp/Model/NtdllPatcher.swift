@@ -456,6 +456,9 @@ enum NtdllPatcher {
         "x64-crossover26.3-r27": highballBuild0024,
         "x64-crossover26.3-r28": highballBuild0024,
         "x64-crossover26.3-r29": highballBuild0024,
+        "x64-crossover26.3-r31": highballBuild0025,
+        "x64-crossover26.3-r33": highballBuild0025,
+        "x64-crossover26.3-r35": highballBuild0025,
     ]
 
     // Highball engine build 0024, the Wine in r25, r26 and r27: r19's hooks and payloads, new image hashes
@@ -484,6 +487,43 @@ enum NtdllPatcher {
                 payloadRVA: 0xaf000,
                 hooks: [
                     NtdllHook(rva: 0x453d0, stolen: [0xf6, 0x45, 0x10, 0x01, 0x75, 0x26]),
+                ],
+                caveSize: 0x1000,
+                cavePad: 0x00,
+                machine: 0x14c,
+                magic: 0x10b,
+                imageBase: 0x7bc0_0000,
+                placement: .section
+            ),
+    ]
+
+    // Highball engine build 0025, the Wine in r31; builds 0030 (r33) and ee1609f037b7 (r35) hook at
+    // the same offsets with the same exports, so they take these payloads with new image hashes
+    static let highballBuild0025: [NtdllPatch] = [
+            NtdllPatch(
+                arch: .x86_64Windows,
+                payloadResource: "detour2-hb-r31",
+                payloadSHA256: "9a0968cf01603e58d9f2f08d62ab94dbaa4d2faca89430118e25001bf9a5b8bf",
+                caveRVA: 0x7a3e0,
+                payloadRVA: 0x7a3e0,
+                hooks: [
+                    NtdllHook(rva: 0x485f3,
+                              stolen: [0x48, 0x83, 0xbc, 0x24, 0xf0, 0x00, 0x00, 0x00, 0x00]),
+                ],
+                caveSize: 3104,
+                cavePad: 0x00,
+                machine: 0x8664,
+                magic: 0x20b,
+                imageBase: 0x1_7000_0000
+            ),
+            NtdllPatch(
+                arch: .i386Windows,
+                payloadResource: "detour32-hb-r31",
+                payloadSHA256: "f3c168ed743bd8e7cc477b4fd96c7219b22e40c76190938d301023c7a8cefb1e",
+                caveRVA: 0xb1000,
+                payloadRVA: 0xb1000,
+                hooks: [
+                    NtdllHook(rva: 0x46b50, stolen: [0xf6, 0x45, 0xbc, 0x01, 0x75, 0x26]),
                 ],
                 caveSize: 0x1000,
                 cavePad: 0x00,

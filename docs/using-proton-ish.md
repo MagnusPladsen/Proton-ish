@@ -4,8 +4,8 @@ The details behind the [setup in the README](../README.md#set-up).
 
 ## Highball's engine
 
-Proton-ish supports Highball's Wine 11 engines `x64-crossover26.3-r27` (the one it downloads), r26 (with D3DMetal 4
-beta 3, macOS 27 only), r25 and r19. The engine lives in Highball's standard folder
+Proton-ish supports Highball's Wine 11 engines `x64-crossover26.3-r29` (the one it downloads), r35, r33, r31, r27,
+r25 and r19, plus r28 and r26 (with D3DMetal 4 beta 3, macOS 27 only). The engine lives in Highball's standard folder
 (`~/Library/Application Support/Highball/engines`), whether Proton-ish downloaded it or the Highball app did, so the
 two share it; games use its graphics files from there. Proton-ish never downloads, hosts or modifies D3DMetal on its
 own: it is part of Highball's engine bundle and is only used after you accept Apple's licence, in the download sheet
