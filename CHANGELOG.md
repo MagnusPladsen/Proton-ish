@@ -124,3 +124,4 @@ on [Releases](https://github.com/MagnusPladsen/Proton-ish/releases).
 - 2026-11-25: NotProton 8a993ad merged: drive letters for external disks in non-Steam games (with an on/off toggle), prefix rebuilds keep games installed inside non-Steam shortcut prefixes, and Dock icons get Apple's rounded mask.
 - 2026-11-25: highball-db 76d6c55: Highball's fixes and per-game data as of this release.
 - 2026-11-27: highball-db b05b8a7: Highball's fixes and per-game data as of this release.
+- 2026-11-30: NotProton 135d9ba merged: Steam Input rumble and haptics (with an on/off switch), the Steam overlay and Steam Input for non-Steam games on FEX, exFAT drives, arm64 launches when Rosetta is missing, and the Dock shows a non-Steam game's Steam name.

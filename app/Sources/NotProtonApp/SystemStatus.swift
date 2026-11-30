@@ -32,6 +32,7 @@ struct StatusSnapshot: Sendable {
     var steamLiveDefaultTool: String?
     var otherEngineFixes: Bool = true
     var rosettaMissing = false
+    var rumbleEnabled = true
 
     static func capture(bundledVersion: String) -> StatusSnapshot {
         let installs = CrossOverSource.discover()
@@ -60,7 +61,8 @@ struct StatusSnapshot: Sendable {
             steamDefaultTool: DefaultTool.steamDefault(),
             steamLiveDefaultTool: SteamCompatConfig.defaultTool(at: SupportPaths.Steam.compatConfig),
             otherEngineFixes: OtherEngineFixes.isOn(),
-            rosettaMissing: Rosetta.isMissing()
+            rosettaMissing: Rosetta.isMissing(),
+            rumbleEnabled: RumbleSetting.isEnabled()
         )
     }
 }
@@ -659,6 +661,16 @@ final class SystemStatus {
 
             try UpdateBlock.remove()
             return String(localized: "Steam client updates are allowed.")
+        }
+    }
+
+    func setRumble(_ enabled: Bool) async {
+        await perform(from: enabled ? String(localized: "Turning on rumble support")
+                                    : String(localized: "Turning off rumble support")) { _ in
+            try RumbleSetting.set(enabled)
+            return enabled
+                ? String(localized: "Rumble support is on.")
+                : String(localized: "Rumble support is off.")
         }
     }
 

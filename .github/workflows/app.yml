@@ -152,6 +152,7 @@ jobs:
         run: |
           make -s sigcheck
           make -s callscheck
+          make -s rumblecheck
           make -s webpatch-fixtures
           make -s peicon-fixtures
           make -s panel-behavior
@@ -170,6 +171,7 @@ jobs:
           make -s envpasscheck
           make -s featcheck
           make -s featstagecheck
+          make -s npload-tests
           make -s conf-fixtures
           make -s confcheck
           make -s runnervariantcheck

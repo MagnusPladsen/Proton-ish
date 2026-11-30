@@ -22,7 +22,7 @@ fi"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-files="steamclient64.dll steamclient.dll tier0_s64.dll vstdlib_s64.dll tier0_s.dll vstdlib_s.dll lsteamclient.dll steam.exe"
+files="steamclient64.dll steamclient.dll tier0_s64.dll vstdlib_s64.dll tier0_s.dll vstdlib_s.dll lsteamclient.dll steam.exe npload.so"
 # A full staging leaves as many files in the prefix as this list names
 # shellcheck disable=SC2086 # Split on purpose.
 file_count=$(set -- $files; echo $#)

@@ -359,6 +359,11 @@ struct StatusView: View {
                 }
                 updateBlockRow(snapshot.updateBlocked)
                 StatusRow(
+                    title: String(localized: "Enable support for Rumble/Haptics when using Steam Input"),
+                    toggle: rumble
+                )
+                .disabled(!status.isIdle)
+                StatusRow(
                     title: String(localized: "Controller permission"),
                     value: String(localized: "Clear Steam's controller permission so macOS asks for it again."),
                     action: StatusAction(
@@ -549,6 +554,13 @@ struct StatusView: View {
         )
         .disabled(!status.isIdle)
         .help("Steam client updates may break Proton-ish.")
+    }
+
+    private var rumble: Binding<Bool> {
+        Binding(
+            get: { status.snapshot?.rumbleEnabled ?? true },
+            set: { wanted in Task { await status.setRumble(wanted) } }
+        )
     }
 
     private var blockUpdates: Binding<Bool> {

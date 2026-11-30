@@ -55,6 +55,13 @@ static void make_dir(const char *fmt, const char *a, const char *b) {
     if (system(cmd) != 0) { shout("cannot run %s", cmd); g_failed++; }
 }
 
+static char *live_json(void) {
+    const char *tools[]  = { "protonish", "protonish-26.3", "protonish-fex-rosetta" };
+    const char *builds[] = { "27.0-fex", "26.3.0", "27.0-fex" };
+    const char *archs[]  = { "aarch64", "x86_64", "x86_64" };
+    return np_webpatch_live_json(tools, builds, archs, 3);
+}
+
 static const char *vars_json(void) {
     g_var_done = 0;
     var_build();
@@ -483,6 +490,60 @@ int main(void) {
     ok(strstr(vars_json(), "t:[\"protonish\",\"protonish-26.3\",\"protonish-fex-rosetta\"]")
        != NULL, "is offered everywhere, each runner taking the slot it has");
 
+    puts("== an i386 slot the FEX runner loads itself");
+    clear_vars();
+    make_dir("mkdir -p '%s/Library/Application Support/protonish/runners/"
+             "crossover-27.0-fex/root/lib/dxvk/'{i386,x86_64}'-windows'%s", g_home, "");
+    make_dir("mkdir -p '%s/trees/dxvk/'{i386,x86_64}'-windows'%s", g_home, "");
+    make_asset("trees/dxvk/i386-windows/d3d9.dll");
+    make_asset("trees/dxvk/x86_64-windows/d3d9.dll");
+    write_var("dxvkmac.conf",
+               "[dxvkmac]\nlabel = Dxvk\nvariant = DXVK\n"
+               "src = trees/dxvk\ndst = lib/dxvk\n");
+    ok(strstr(vars_json(), "t:[\"protonish\",\"protonish-fex-rosetta\"]") != NULL,
+       "a tree with i386 is offered to the FEX tool where its runner has no arm64 slot");
+    clear_vars();
+    make_dir("mkdir -p '%s/trees/sixtyfour/x86_64-windows'%s", g_home, "");
+    make_asset("trees/sixtyfour/x86_64-windows/d3d9.dll");
+    write_var("sixtyfour.conf",
+               "[sixtyfour]\nlabel = Sixtyfour\nvariant = DXVK\n"
+               "src = trees/sixtyfour\ndst = lib/dxvk\n");
+    ok(strstr(vars_json(), "t:[\"protonish-fex-rosetta\"]") != NULL,
+       "and one with only x86_64 is not");
+    clear_vars();
+    make_dir("mkdir -p '%s/trees/old/'{i386,x86_64}'-windows'%s", g_home, "");
+    make_asset("trees/old/i386-windows/d3d11.dll");
+    make_asset("trees/old/x86_64-windows/d3d11.dll");
+    make_dir("mkdir -p '%s/Library/Application Support/protonish/runners/"
+             "crossover-27.0-fex/root/lib/dxmt/i386-windows'%s", g_home, "");
+    write_var("oldx86.conf",
+               "[oldx86]\nlabel = Old\nvariant = Backend\n"
+               "src = trees/old\ndst = lib/dxmt\n");
+    ok(strstr(vars_json(), "t:[\"protonish-26.3\",\"protonish-fex-rosetta\"]") != NULL,
+       "an x86 tree with i386 in it is not offered to the FEX tool beside an arm64 slot");
+    make_dir("rmdir '%s/Library/Application Support/protonish/runners/"
+             "crossover-27.0-fex/root/lib/dxmt/i386-windows'%s", g_home, "");
+    clear_vars();
+    make_dir("mkdir -p '%s/Library/Application Support/protonish/runners/"
+             "crossover-27.0-fex/root/lib/armonly/aarch64-windows'%s", g_home, "");
+    make_dir("mkdir -p '%s/trees/armonly/aarch64-windows'%s", g_home, "");
+    make_asset("trees/armonly/aarch64-windows/d3d11.dll");
+    write_var("armonly.conf",
+               "[armonly]\nlabel = Arm\nvariant = Backend\n"
+               "src = trees/armonly\ndst = lib/armonly\n");
+    ok(strstr(vars_json(), "t:[\"protonish\"]") != NULL,
+       "an arm64 tree is not offered to the Rosetta tool, even with no x86_64 slot");
+    clear_vars();
+    make_dir("mkdir -p '%s/Library/Application Support/protonish/runners/"
+             "crossover-27.0-fex/root/lib/thirtytwo/i386-windows'%s", g_home, "");
+    make_dir("mkdir -p '%s/trees/thirtytwo/i386-windows'%s", g_home, "");
+    make_asset("trees/thirtytwo/i386-windows/d3d9.dll");
+    write_var("thirtytwo.conf",
+               "[thirtytwo]\nlabel = Thirtytwo\nvariant = DXVK\n"
+               "src = trees/thirtytwo\ndst = lib/thirtytwo\n");
+    ok(strstr(vars_json(), "t:[\"protonish\"]") != NULL,
+       "an i386 tree is offered to the FEX tool and not the Rosetta tool");
+
     puts("== rejections");
     clear_vars();
     write_var("ok-one.conf",
@@ -619,7 +680,7 @@ int main(void) {
                "[NOTPROTON_LIVE]\nlabel = Live \"one\", two: three\nsection = dev\n"
                "type = choice\nchoice = a = A\nchoice = b\napps = 2483190\n");
     {
-        char *j = np_webpatch_live_json();
+        char *j = live_json();
         ok(j && strncmp(j, "{\"s\":0,\"r\":{\"NOTPROTON_LIVE\":1},\"f\":[{\"k\":\"NOTPROTON_LIVE\","
                          "\"l\":\"Live \\\"one\\\", two: three\"", 87) == 0,
            "starts with the show-all flag, the readiness and the plugin row, keys quoted");
@@ -630,19 +691,26 @@ int main(void) {
         ok(j && !strstr(j, "{k:") && !strstr(j, ",l:"), "leaves no bare key");
         free(j);
     }
+    np_webpatch_set_tool_builds(NULL, NULL, NULL, 0);
+    {
+        char *j = live_json();
+        ok(j && strstr(j, "\"t\":[\"protonish-26.3\",\"protonish-fex-rosetta\"]") != NULL,
+           "variants survive a refresh");
+        free(j);
+    }
     {
         char flag[1100];
         FILE *f;
         np_support_path(flag, sizeof(flag), g_home, NP_SHOW_ALL_PLUGINS_FILE);
         if ((f = fopen(flag, "w"))) fclose(f);
-        char *j = np_webpatch_live_json();
+        char *j = live_json();
         ok(j && strncmp(j, "{\"s\":1,", 7) == 0, "reports the show-all flag as it is now");
         free(j);
         unlink(flag);
     }
     write_desc("51-late.conf", "[NOTPROTON_LATE]\nlabel = Late\n");
     {
-        char *j = np_webpatch_live_json();
+        char *j = live_json();
         ok(j && strstr(j, "\"k\":\"NOTPROTON_LATE\"") != NULL, "a plugin added since is in the next answer");
         free(j);
     }
