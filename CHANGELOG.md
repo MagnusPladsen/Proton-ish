@@ -125,3 +125,4 @@ on [Releases](https://github.com/MagnusPladsen/Proton-ish/releases).
 - 2026-11-25: highball-db 76d6c55: Highball's fixes and per-game data as of this release.
 - 2026-11-27: highball-db b05b8a7: Highball's fixes and per-game data as of this release.
 - 2026-11-30: NotProton 135d9ba merged: Steam Input rumble and haptics (with an on/off switch), the Steam overlay and Steam Input for non-Steam games on FEX, exFAT drives, arm64 launches when Rosetta is missing, and the Dock shows a non-Steam game's Steam name.
+- 2026-11-30: Highball engines r31, r33 and r35 are supported (Wine builds 0025, 0030 and ee1609f037b7); r29 stays the engine Proton-ish downloads.
