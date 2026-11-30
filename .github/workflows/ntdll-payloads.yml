@@ -60,6 +60,10 @@ jobs:
              python3 apply.py "$x86" "$out/$name/patched-i386.dll" "detour32-$name.bin" > /dev/null)
             (cd "$out/$name" && shasum -a 256 ./*.bin ./*.dll | tee sha256.txt)
           done
+          # The payloads are small; print them so they can be taken from the log as well
+          for f in "$out"/*/detour*.bin; do
+            echo "payload ${f#"$out"/} $(base64 < "$f" | tr -d '\n')"
+          done
           for f in detour2 detour32; do
             cmp "$out/hb-r19/$f-hb-r19.bin" "app/Sources/NotProtonApp/Resources/$f-hb-r19.bin" \
               && echo "control: $f-hb-r19.bin reproduces the pinned payload"
