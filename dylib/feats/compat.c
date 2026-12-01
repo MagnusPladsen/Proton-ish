@@ -1231,6 +1231,9 @@ int np_compat_apply_default_tool_in(void *compat_mgr, const char *support) {
 
     char status_path[768];
     snprintf(status_path, sizeof(status_path), "%s/steam-default-tool", support);
+    // What Steam had at its last start, before this start's value replaces it
+    char before[64];
+    int had_before = read_default_tool_request(status_path, before, sizeof(before));
     FILE *status = fopen(status_path, "w");
     if (status) {
         fprintf(status, "%s\n", current ? current : "");
@@ -1241,7 +1244,22 @@ int np_compat_apply_default_tool_in(void *compat_mgr, const char *support) {
     snprintf(request_path, sizeof(request_path), "%s/default-tool", support);
     char request[64];
     load_tool_list_once();
-    if (!read_default_tool_request(request_path, request, sizeof(request))) {
+    int has_request = read_default_tool_request(request_path, request, sizeof(request));
+    // Steam had our request last time and has another default now: the player picked it in Steam's
+    // settings, so it becomes the request rather than being put back. Another tool of ours stays
+    // the request; anyone else's turns our default off.
+    if (has_request && *request && had_before && strcmp(before, request) == 0
+        && current && *current && strcmp(current, request) != 0) {
+        const char *keep = is_tool_name(current) ? current : "";
+        FILE *req = fopen(request_path, "w");
+        if (req) {
+            fprintf(req, "%s\n", keep);
+            fclose(req);
+        }
+        NP_LOG("np_compat_apply_default_tool: the default was changed in Steam to %s, keeping it", current);
+        return 0;
+    }
+    if (!has_request) {
         // No request yet: a Highball tool becomes the default only when Steam has none, once.
         // The request file then records it, so the app's switch shows on and can undo it.
         if (current && *current) return 0;

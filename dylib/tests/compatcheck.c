@@ -844,6 +844,28 @@ static void default_tool_cases(void) {
     last_appid = 7;
     check(np_compat_apply_default_tool_in(manager, support) == 0, "a default that already matches is left alone");
     check(last_appid == 7, "nothing is mapped when the default already matches");
+    // The player picks another engine in Steam's settings: it stays, and becomes the request
+    stub_mapping_entry[0] = "protonish-highball-x64-crossover26.3-r35";
+    check(np_compat_apply_default_tool_in(manager, support) == 0 && last_appid == 7,
+          "a default changed in Steam is not put back");
+    f = fopen(request, "r");
+    line[0] = 0;
+    if (f) { if (!fgets(line, sizeof(line), f)) line[0] = 0; fclose(f); }
+    check(strcmp(line, "protonish-highball-x64-crossover26.3-r35\n") == 0, "and becomes the request");
+    check(np_compat_apply_default_tool_in(manager, support) == 0 && last_appid == 7, "so the next start leaves it too");
+    // Someone else's tool picked in Steam turns our default off
+    stub_mapping_entry[0] = "proton_9";
+    check(np_compat_apply_default_tool_in(manager, support) == 0 && last_appid == 7,
+          "another tool picked in Steam is not put back");
+    f = fopen(request, "r");
+    line[0] = 0;
+    if (f) { if (!fgets(line, sizeof(line), f)) line[0] = 0; fclose(f); }
+    check(strcmp(line, "\n") == 0, "and our default is off");
+    // A request the app writes after that still applies at the next start
+    put_text(request, "protonish-highball-x64-crossover26.3-r19\n");
+    check(np_compat_apply_default_tool_in(manager, support) == 1 && last_appid == 0, "a new request from the app applies");
+    stub_mapping_entry[0] = "protonish-highball-x64-crossover26.3-r19";
+    last_appid = 7;
     put_text(request, "\n");
     check(np_compat_apply_default_tool_in(manager, support) == 1, "the switch off clears our default");
     check(last_appid == 0, "clearing maps app 0");
