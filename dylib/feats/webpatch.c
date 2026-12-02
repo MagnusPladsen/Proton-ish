@@ -1130,7 +1130,8 @@ static int out_json_keys(np_out_t *o, const char *js) {
 }
 
 char *np_webpatch_live_json(const char *const *names, const char *const *builds,
-                            const char *const *archs, size_t count) {
+                            const char *const *archs, size_t count,
+                            const char *const *mac_tools, size_t mac_count) {
     const char *home = getenv("HOME");
     var_tools_t *vt = calloc(1, sizeof(*vt));
     char *ready = NULL, *rows = NULL, *vars = NULL, *ret = NULL;
@@ -1143,7 +1144,10 @@ char *np_webpatch_live_json(const char *const *names, const char *const *builds,
         || !out_put(&o, ",\"r\":", 5) || !out_put(&o, ready, strlen(ready))
         || !out_put(&o, ",\"f\":", 5) || !out_json_keys(&o, rows)
         || !out_put(&o, ",\"v\":", 5) || !out_json_keys(&o, vars)
-        || !out_put(&o, "}", 1)) goto done;
+        || !out_put(&o, ",\"m\":[", 6)) goto done;
+    for (size_t i = 0; i < mac_count; i++)
+        if ((i && !out_put(&o, ",", 1)) || !out_jsstr(&o, mac_tools[i])) goto done;
+    if (!out_put(&o, "]}", 2)) goto done;
     ret = out_take(&o);
 done:
     free(o.buf);
@@ -1206,7 +1210,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "as=w=>/^[A-Za-z_]\\w*=/.test(o.slice(w.start,w.end))," \
     "b=G.length>1&&ev(G[0])&&(as(G[1])||m(G[1]))?1:0," \
     "n=G.slice(b).findIndex(w=>m(w)||!as(w));" \
-    "return{p:G[b].start,e:G.slice(b,n<0?G.length:b+n),ev:1===b,c:G.find(m)}})(),"
+    "return{p:G[b].start,e:G.slice(b,n<0?G.length:b+n),ev:1===b,w:b?G[0]:null,c:G.find(m)}})(),"
 
 // Rewrites KEY=value entries before %command% and leaves the rest of the text byte for byte.
 #define NP_CX_LAUNCH \
@@ -1214,13 +1218,16 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "g=k=>{const p=E.e.filter(w=>o.startsWith(k+\"=\",w.start)).pop();" \
     "return p?(p.value===null?o.slice(p.start+k.length+1,p.end):p.value.slice(k.length+1)):\"\"}," \
     "qv=v=>/^[\\w.,:=\\/+@%-]*$/.test(v)?v:\"'\"+v.replace(/'/g,\"'\\\\''\")+\"'\"," \
-    /* withEnv writes "env NAME=value %command%", the form that carries a variable without
-       our launch hook re-handing the command to a shell. */ \
+    /* withEnv writes "/usr/bin/env NAME=value %command%", the form that carries a variable
+       without our launch hook re-handing the command to a shell. */ \
     "s=(ps,withEnv)=>{const add=ps.filter(p=>p[1]).map(p=>p[0]+\"=\"+qv(p[1])).join(\" \");" \
-    "const lead=withEnv&&!E.ev?\"env \":\"\";let r;" \
-    "if(!/%command%/i.test(o)){if(!add)return;r=lead+add+\" %command%\"+(o.trim()?\" \"+o:\"\")}" \
-    "else{let at=E.p;r=o.slice(0,at)+(add?lead+add+\" \":\"\");" \
-    "E.e.forEach(w=>{if(ps.some(p=>o.startsWith(p[0]+\"=\",w.start))){" \
+    "const cmd=/%command%/i.test(o),NV=\"/usr/bin/env\"," \
+    "lead=withEnv&&!(E.ev&&cmd)?NV+\" \":\"\";let r;" \
+    "if(!cmd){if(!add)return;r=lead+add+\" %command%\"+(o.trim()?\" \"+o:\"\")}" \
+    "else{let at=E.p;const gone=w=>ps.some(p=>o.startsWith(p[0]+\"=\",w.start));" \
+    "r=o.slice(0,E.w?E.w.start:at)+(E.w&&(add||!E.e.every(gone))?NV+o.slice(E.w.end,at):\"\")" \
+    "+(add?lead+add+\" \":\"\");" \
+    "E.e.forEach(w=>{if(gone(w)){" \
     "r+=o.slice(at,w.start);at=w.end;while(o[at]===\" \"||o[at]===\"\\t\")at++}});r+=o.slice(at)}" \
     "SteamClient.Apps.SetAppLaunchOptions(id,r.trim()===\"%command%\"?\"\":r)};" \
     "return{g,s,k:E.e.map(w=>o.slice(w.start,w.end).split(\"=\")[0]),c:E.c}}"
@@ -1256,7 +1263,10 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "(r,id)=>{const q=r[0].data;if(id&&q){const k=q.selected_tool_identifier+\"|\"+q.default_tool_identifier," \
     "M=globalThis.MSCXSeen||(globalThis.MSCXSeen=new Map);" \
     "M.has(id)&&M.get(id)!==k&&queueMicrotask(()=>globalThis.dispatchEvent?.(new CustomEvent(\"mscxstate\",{detail:id})));" \
-    "M.set(id,k)}return[r[0],v=>{r[1](v);const d=r[0].data;if(!id||!d)return;" \
+    "M.set(id,k);const a=(q.tools||[]).find(x=>x.is_active)," \
+    "n=a?a.name===\"" NP_COMPAT_TOOL_NONE "\"?\"\":a.name:q.selected_tool_identifier||q.default_tool_identifier?void 0:\"\"," \
+    "A=globalThis.MSCXActive||(globalThis.MSCXActive=new Map);" \
+    "A.has(id)&&A.get(id)===n||(A.set(id,n),queueMicrotask(()=>globalThis.dispatchEvent?.(new CustomEvent(\"mscxtool\"))))}return[r[0],v=>{r[1](v);const d=r[0].data;if(!id||!d)return;" \
     "const n=v||d.default_tool_identifier||\"" NP_FALLBACK_TOOL "\",a=(d.aliases||[]).find(x=>x.alias===n)," \
     "t=globalThis.appDetailsStore?.GetAppDetails(id);t&&MSCXPick(t,a?a.current_tool_name:n)}]}"
 
@@ -1429,16 +1439,18 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "rgOptions:[{data:\"\",label:npL(\"Default\",\"默认\",\"Default\")}]" \
     ".concat(vd.map(v=>({data:v.k,label:v.l})))," \
     "selectedOption:sel,onChange:x=>vset(id,x.data)},\"v:\"+id)}," \
+    /* SIP drops DYLD_INSERT_LIBRARIES when a tool's run is a shell script. */ \
+    "npLibs=\"NOTPROTON_PLUGIN_LIBS\"," \
     /* The insert list is colon-joined, so a row owns its own entry in it rather than the
        whole value. */ \
-    "npIns=(p,on)=>{const c=G(\"DYLD_INSERT_LIBRARIES\").split(\":\").filter(Boolean)," \
+    "npIns=(p,on)=>{const c=G(npLibs).split(\":\").filter(Boolean)," \
     "r=c.filter(x=>x!==p);on&&r.push(p);return r.join(\":\")}," \
     /* Without our run script a plugin's own launch option means nothing, so the row reads
        and writes what the script would have done: the insert list and the variables. */ \
     "npKey=f=>ours?f.k:f.k.replace(/^NOTPROTON_ENV_/,\"\")," \
-    "npHas=f=>(!f.rq||G(\"DYLD_INSERT_LIBRARIES\").split(\":\").indexOf(f.rq)>=0)" \
+    "npHas=f=>(!f.rq||G(npLibs).split(\":\").indexOf(f.rq)>=0)" \
     "&&(f.ev||[]).every(e=>G(e.slice(0,e.indexOf(\"=\")))===e.slice(e.indexOf(\"=\")+1))," \
-    "npSet=(f,v)=>s((f.rq?[[\"DYLD_INSERT_LIBRARIES\",npIns(f.rq,v)]]:[])" \
+    "npSet=(f,v)=>s((f.rq?[[npLibs,npIns(f.rq,v)]]:[])" \
     ".concat((f.ev||[]).map(e=>[e.slice(0,e.indexOf(\"=\")),v?e.slice(e.indexOf(\"=\")+1):\"\"])),1)," \
     "TP=(f,d,lv)=>{const rd=MSCXReady[f.k]!==0;" \
     "return(0," RT ".jsx)(" BARREL ".y4," \
@@ -1549,7 +1561,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     /* Without our run script behind it a row can only be what a launch option can carry,
        so one asking for a staged DLL or an override is not offered, and neither is one
        with nothing to deliver. */ \
-    "const npRows=ours?MSCXFeat:MSCXFeat.filter(f=>!f.rn&&(f.ty" \
+    "const npRows=ours?MSCXFeat:(npLv&&npLv.m||[]).indexOf(tool)<0?[]:MSCXFeat.filter(f=>!f.rn&&(f.ty" \
     "?/^NOTPROTON_ENV_/.test(f.k):f.rq||(f.ev||[]).length))," \
     "npBody=[npCx&&head," \
     "npCx&&app>=2147483648&&fex&&(0," RT ".jsx)(" BARREL ".XY,{label:npL(\"Steam Overlay\",\"Steam Overlay\",\"Steam Overlay\")," \
@@ -1627,7 +1639,9 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
 
 #define NP_CX_OPTIONS_BODY(RT, BARREL) \
     "np=>{" \
-    "const t=np.details,o=t.strLaunchOptions||\"\",tn=t.strCompatToolName||\"" NP_FALLBACK_TOOL "\"," \
+    /* For non-Steam games, Steam's details can still show the previous tool. */ \
+    "const t=np.details,o=t.strLaunchOptions||\"\",tc=globalThis.MSCXActive?.get(t.unAppID)?" "?(t.strCompatToolName||\"\")," \
+    "tn=tc||\"" NP_FALLBACK_TOOL "\"," \
     "fex=" NP_FEX_TOOLS ".indexOf(tn)>=0,ot=" NP_OUR_TOOLS ".find(x=>x[0]===tn)," \
     "nd=" NP_NO_D3DMETAL_TOOLS ".indexOf(tn)>=0,nx=" NP_NO_DXVK_TOOLS ".indexOf(tn)>=0," \
     "L=MSCXLaunch(o,t.unAppID),g=L.g,has=k=>L.k.includes(k)," \
@@ -1639,8 +1653,8 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "dfe=(DF[\"DXMT_CONFIG\"]||\"\").split(\";\").filter(e=>e.trim())," \
     "mergedDxmt=[own.filter(fk).pop()||dfe.filter(fk).pop(),own.filter(fpk).pop()||dfe.filter(fpk).pop()].concat(own.filter(e=>!fk(e)&&!fpk(e))).filter(Boolean).join(\";\")," \
     "G=k=>\"DXMT_CONFIG\"===k?mergedDxmt:has(k)?g(k):DF[k]||\"\";" \
-    "if(t.unAppID<2147483648&&(t.vecPlatforms||[]).indexOf(\"osx\")>=0" \
-    "&&!t.strCompatToolName)return null;" \
+    "if(!tc&&(t.unAppID<2147483648?(t.vecPlatforms||[]).indexOf(\"osx\")>=0" \
+    ":!/\\.exe\"?$/i.test(t.strShortcutExe||\"\")))return null;" \
     "return MSCXPanel({fex,nd,nx,get:G,saved:g,set:L.s,clearUnused:1,dev:1,tool:tn,app:t.unAppID," \
     "ours:tn===\"" NP_FALLBACK_TOOL "\"||!!ot," \
     "dflt:lost?null:k=>DF[k],target:(" NP_CX_TARGET ")(o,t.unAppID,t.strInstallFolder||\"\"),head:" \
@@ -1710,7 +1724,9 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
 #define NP_CX_LIVE_WRAP(RT, C) \
     "((npR,C)=>{const W=p=>{const[,b]=globalThis.MSCXUseState(0);" \
     "globalThis.MSCXUseEffect(()=>{const on=()=>b(x=>x+1);globalThis.addEventListener?.(\"mscxplugins\",on);" \
-    NP_CX_LIVE_FETCH "();return()=>globalThis.removeEventListener?.(\"mscxplugins\",on)},[]);return C(p)};" \
+    "globalThis.addEventListener?.(\"mscxtool\",on);" \
+    NP_CX_LIVE_FETCH "();return()=>{globalThis.removeEventListener?.(\"mscxplugins\",on);" \
+    "globalThis.removeEventListener?.(\"mscxtool\",on)}},[]);return C(p)};" \
     "return p=>typeof globalThis.MSCXUseState===\"function\"&&typeof globalThis.MSCXUseEffect===\"function\"" \
     "?(0,npR().jsx)(W,p):C(p)})(()=>" RT "," C ")"
 
@@ -1745,7 +1761,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "k=x=>/^(CX_GRAPHICS|D3DM_|DXMT_|DXVK_|MTL_|NOTPROTON_|ROSETTA_|WINE)\\w*=/.test(x)," \
     "e=w.filter(k);" \
     "if(/%command%/i.test(o)||o.replace(T,\"\").trim()||!e.length)return null;" \
-    "return e.map(x=>{const i=x.indexOf(\"=\"),v=x.slice(i+1);" \
+    "return\"/usr/bin/env \"+e.map(x=>{const i=x.indexOf(\"=\"),v=x.slice(i+1);" \
     "return/[\"'\\\\]/.test(x)||/^[\\w.,:=\\/+@%-]*$/.test(v)?x:x.slice(0,i+1)+\"'\"+v+\"'\"})" \
     ".concat(\"%command%\",w.filter(x=>!k(x))).join(\" \")}"
 

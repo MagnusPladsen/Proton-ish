@@ -137,6 +137,7 @@ lsappinfo=/usr/bin/lsappinfo
 osascript=/usr/bin/osascript
 games_arg="  <key>LSApplicationCategoryType</key><string>public.app-category.games</string>"
 # display name, bundle ID, executable, extra keys
+# UIDesignRequiresCompatibility: Wine's title bar is transparent when built with the macOS 26 SDK
 bundle_plist() {
   cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -150,6 +151,7 @@ bundle_plist() {
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>UIDesignRequiresCompatibility</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSMicrophoneUsageDescription</key><string>This game would like to access your microphone.</string>
   <key>NSCameraUsageDescription</key><string>This game would like to access your camera.</string>
@@ -1311,6 +1313,8 @@ if [ "$verb" = waitforexitandrun ] && [ -f "$np_defaults_file" ] && [ -r "$np_de
   done < "$np_defaults_file"
 fi
 [ "${CX_GRAPHICS_BACKEND-}" != auto ] || unset -v CX_GRAPHICS_BACKEND
+# The panel saves this for other tools.
+unset -v NOTPROTON_PLUGIN_LIBS
 
 np_dropped=""
 if [ "${wine_unix##*/}" = aarch64-unix ]; then
