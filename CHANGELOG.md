@@ -129,3 +129,4 @@ on [Releases](https://github.com/MagnusPladsen/Proton-ish/releases).
 - 2026-12-01: A default compatibility tool picked in Steam's settings now stays; Proton-ish no longer puts its own back at the next Steam start.
 - 2026-12-02: NotProton cf90996 merged: fixes for the transparent window bar in Wine on the macOS 26 SDK, two threads hooking the same Metal class, and non-Steam macOS games; compatibility tools run through /usr/bin/env, and plugins reach other tools as NOTPROTON_PLUGIN_LIBS.
 - 2026-12-02: highball-db 77abcc6: Highball's fixes and per-game data as of this release.
+- 2026-12-03: NotProton cda881e merged: games start from system32 with steam.exe there too, as under Proton.
