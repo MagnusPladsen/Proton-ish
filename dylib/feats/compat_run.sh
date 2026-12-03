@@ -3295,7 +3295,7 @@ if [ -d "$bridge_src" ] && [ -n "$WINEPREFIX" ]; then
   if [ -f "$bridge_src/steam.exe" ] && ! cmp -s "$bridge_src/steam.exe" "$sys32_steam" \
     && ! place_bridge_file steam.exe "$sys32_steam"; then
     echo "=== could not copy steam.exe to $sys32_steam ===" >> "$log" 2>&1 || true
-    show_alert "Steam files could not be copied" "NotProton could not copy a file into this game's prefix. Open this prefix's notproton-run.log for details."
+    show_alert "Steam files could not be copied" "Proton-ish could not copy a file into this game's prefix. Open this prefix's protonish-run.log for details."
     exit 1
   fi
   verify_runner
