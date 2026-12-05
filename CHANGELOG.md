@@ -131,3 +131,4 @@ on [Releases](https://github.com/MagnusPladsen/Proton-ish/releases).
 - 2026-12-02: highball-db 77abcc6: Highball's fixes and per-game data as of this release.
 - 2026-12-03: NotProton cda881e merged: games start from system32 with steam.exe there too, as under Proton.
 - 2026-12-04: highball-db 5a7bf0f: Highball's fixes and per-game data as of this release.
+- 2026-12-05: highball-db a2a71d5: Highball's fixes and per-game data as of this release.
