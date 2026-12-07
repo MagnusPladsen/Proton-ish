@@ -132,3 +132,4 @@ on [Releases](https://github.com/MagnusPladsen/Proton-ish/releases).
 - 2026-12-03: NotProton cda881e merged: games start from system32 with steam.exe there too, as under Proton.
 - 2026-12-04: highball-db 5a7bf0f: Highball's fixes and per-game data as of this release.
 - 2026-12-05: highball-db a2a71d5: Highball's fixes and per-game data as of this release.
+- 2026-12-07: NotProton 1.3.0 merged: Windows DLL plugins for FEX CrossOver, a plugin host for binary patches, broken plugins listed on Steam's Compatibility page, plugin launch choices and game fix notices, a fix for Remote Play and Steam Input virtual controllers, and a fuller reset of Steam's macOS permissions after it is re-signed.
