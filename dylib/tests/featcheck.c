@@ -91,6 +91,15 @@ static void make_asset(const char *rel) {
     fclose(f);
 }
 
+static void make_bytes(const char *rel, const unsigned char *b, size_t n) {
+    char path[2048];
+    FILE *f;
+    make_asset(rel);
+    snprintf(path, sizeof(path), "%s/%s", g_home, rel);
+    if (!(f = fopen(path, "w")) || fwrite(b, 1, n, f) != n) { shout("cannot write %s", path); g_failed++; }
+    if (f) fclose(f);
+}
+
 static void rebuild(void) {
     g_feat_ready_done = 0;
     feat_build();
@@ -98,6 +107,17 @@ static void rebuild(void) {
 
 static const char *ready_json(void) { rebuild(); return input_text(IN_READY); }
 static const char *feats_json(void) { rebuild(); return input_text(IN_FEATS); }
+
+static const char *arch_of(const unsigned char *b, size_t n) {
+    static char row[256];
+    clear_descs();
+    make_bytes("assets/arch.dylib", b, n);
+    write_desc("10-arch.conf", "[NOTPROTON_ARCH]\nlabel = Arch\ninject = 1\nrequires = assets/arch.dylib\n");
+    const char *j = feats_json(), *at = strstr(j, ",ar:");
+    snprintf(row, sizeof row, "%.5s", at ? at + 4 : "none");
+    row[strcspn(row, ",}")] = 0;
+    return row;
+}
 
 int main(void) {
     char tmpl[] = "/tmp/np-featcheck.XXXXXX";
@@ -146,6 +166,36 @@ int main(void) {
     ok(strcmp(ready_json(), "{\"NOTPROTON_C\":1}") == 0,
        "is always offerable, having nothing that can be missing");
     ok(strstr(feats_json(), "on:\"1\"") != NULL, "defaults its on value to 1");
+
+    puts("== an injected dylib carries the architectures it has");
+    {
+        static const unsigned char x86[] = { 0xcf, 0xfa, 0xed, 0xfe, 0x07, 0, 0, 0x01 };
+        static const unsigned char arm[] = { 0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 0x01 };
+        static const unsigned char fat[] = { 0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2,
+            0x01, 0, 0, 0x07, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0x01, 0, 0, 0x0c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        static const unsigned char txt[] = "dylib\n";
+        ok(strcmp(arch_of(x86, sizeof x86), "1") == 0, "x86_64");
+        ok(strcmp(arch_of(arm, sizeof arm), "2") == 0, "arm64");
+        ok(strcmp(arch_of(fat, sizeof fat), "3") == 0, "both, from a universal header");
+        ok(strcmp(arch_of(txt, sizeof txt - 1), "0") == 0, "none from a file that is no Mach-O");
+
+        unsigned char dll[0x60] = { 'M', 'Z' };
+        dll[0x3c] = 0x40;
+        memcpy(dll + 0x40, "PE\0\0\x64\x86", 6);
+        dll[0x58] = 0x0b, dll[0x59] = 0x02;
+        ok(strcmp(arch_of(dll, sizeof dll), "3") == 0, "a Windows DLL loads on Rosetta and FEX tools alike");
+        const char *j = feats_json();
+        ok(strstr(j, "rn:1") != NULL && strstr(j, "rq:") == NULL,
+           "and only our runner delivers it, so it never goes into the shared dylib list");
+        dll[0x44] = 0x4c, dll[0x45] = 0x01, dll[0x59] = 0x01;
+        ok(strcmp(arch_of(dll, sizeof dll), "3") == 0, "so does a 32-bit one");
+        dll[0x44] = 0x64, dll[0x45] = 0xaa, dll[0x59] = 0x02;
+        ok(strcmp(arch_of(dll, sizeof dll), "0") == 0, "an arm64 one shows as not installed, as the run script skips it");
+        ok(strstr(feats_json(), "rn:1") != NULL, "and is still kept off the shared dylib list");
+        static const unsigned char bare[] = { 'M', 'Z', 0x90, 0 };
+        ok(strcmp(arch_of(bare, sizeof bare), "0") == 0, "as is a file that only starts like one");
+    }
 
     puts("== env paths are filled in as the run script fills them");
     clear_descs();
@@ -232,7 +282,7 @@ int main(void) {
     for (int i = 0; i < NP_CONF_RECORDS_MAX; i++) {
         char name[32], body[2048], fill[600];
         memset(fill, '"', sizeof(fill));
-        snprintf(name, sizeof(name), "%02d.conf", i);
+        snprintf(name, sizeof(name), "%03d.conf", i);
         snprintf(body, sizeof(body),
                  "[NOTPROTON_%0180d]\nlabel = %.190s\ndescription = %.510s\n"
                  "on = %.31s\noff = %.31s\ndepends = NOTPROTON_%0180d\n",
@@ -373,21 +423,41 @@ int main(void) {
     write_desc("10-dep.conf", "[NOTPROTON_DEP]\nlabel = Dep\ndepends = == x.conf\n");
     ok(strcmp(feats_json(), "[]") == 0, "a depends that is not a plugin id is refused");
 
-    puts("== the tools a plugin is for");
+    puts("== what a plugin is compatible with");
     clear_descs();
-    write_desc("10-tl.conf",
+    write_desc("10-cw.conf",
                "[NOTPROTON_PICKY]\nlabel = Picky\nsection = dev\n"
-               "tools = protonish-fex*\ntools = protonish-26.3\n");
-    ok(strstr(feats_json(), ",tl:[\"protonish-fex*\",\"protonish-26.3\"]") != NULL,
+               "compatible_with = protonish-fex*\ncompatible_with = protonish-26.3\n");
+    ok(strstr(feats_json(), ",cw:[\"protonish-fex*\",\"protonish-26.3\"]") != NULL,
        "each one is carried, in the order it was read");
     clear_descs();
-    write_desc("10-tl.conf", "[NOTPROTON_ALL]\nlabel = All\nsection = dev\n");
-    ok(strstr(feats_json(), "tl:") == NULL, "naming none carries none, which means all");
+    write_desc("10-cw.conf",
+               "[NOTPROTON_FLAV]\nlabel = Flavoured\nsection = dev\n"
+               "compatible_with = fex\ncompatible_with = native\n");
+    ok(strstr(feats_json(), ",cw:[\"fex\",\"native\"]") != NULL,
+       "a flavor is carried the same way as a tool's own name");
+    clear_descs();
+    write_desc("10-cw.conf", "[NOTPROTON_ANY]\nlabel = Any\nsection = dev\n"
+                             "compatible_with = *\n");
+    ok(strstr(feats_json(), ",cw:[\"*\"]") != NULL, "a bare star stands alone and is carried");
+    clear_descs();
+    write_desc("10-cw.conf", "[NOTPROTON_ALL]\nlabel = All\nsection = dev\n");
+    ok(strstr(feats_json(), "cw:") == NULL, "saying nothing carries nothing");
+    clear_descs();
+    write_desc("10-cw.conf", "[NOTPROTON_OLD]\nlabel = Old\nsection = dev\n"
+                             "tools = protonish-26.3\ncompatible_with = fex\n");
+    ok(strstr(feats_json(), ",cw:[\"protonish-26.3\",\"fex\"]") != NULL,
+       "tools is read as compatible_with");
     clear_descs();
     write_desc("10-star.conf", "[NOTPROTON_STAR]\nlabel = Star\nsection = dev\n"
-                               "tools = not*proton\n");
+                               "compatible_with = not*proton\n");
     ok(strcmp(feats_json(), "[]") == 0,
        "a star anywhere but the end is refused, since the two readers would disagree");
+
+    puts("== a launcher");
+    clear_descs();
+    write_desc("10-l.conf", "[NOTPROTON_L]\nlabel = L\nsection = dev\nlauncher = lib/l.exe\n");
+    ok(strstr(feats_json(), ",rn:1") != NULL, "is only offered where the run script starts the game");
 
     puts("== a row with no type, or one that does not exist");
     clear_descs();
@@ -456,7 +526,7 @@ int main(void) {
                "label   = A build\nvariant = Backend\n"
               "src     = trees/one\ndst     = lib/dxmt\n");
     ok(strcmp(vars_json(),
-              "[{k:\"one\",l:\"A build\",v:\"Backend\","
+              "[{k:\"one\",l:\"A build\",v:\"Backend\",b:\"dxmt\","
               "t:[\"protonish-26.3\",\"protonish-fex-rosetta\"]}]") == 0,
        "an x86_64 tree is offered to the tools that run x86_64, and not to the arm64 one");
 
@@ -503,6 +573,7 @@ int main(void) {
                "src = trees/dxvk\ndst = lib/dxvk\n");
     ok(strstr(vars_json(), "t:[\"protonish\",\"protonish-fex-rosetta\"]") != NULL,
        "a tree with i386 is offered to the FEX tool where its runner has no arm64 slot");
+    ok(strstr(vars_json(), "v:\"DXVK\",b:\"dxvk\",") != NULL, "lib/dxvk is DXVK's folder");
     clear_vars();
     make_dir("mkdir -p '%s/trees/sixtyfour/x86_64-windows'%s", g_home, "");
     make_asset("trees/sixtyfour/x86_64-windows/d3d9.dll");
@@ -534,6 +605,7 @@ int main(void) {
                "src = trees/armonly\ndst = lib/armonly\n");
     ok(strstr(vars_json(), "t:[\"protonish\"]") != NULL,
        "an arm64 tree is not offered to the Rosetta tool, even with no x86_64 slot");
+    ok(strstr(vars_json(), ",b:") == NULL, "a folder that is no graphics backend's names none");
     clear_vars();
     make_dir("mkdir -p '%s/Library/Application Support/protonish/runners/"
              "crossover-27.0-fex/root/lib/thirtytwo/i386-windows'%s", g_home, "");
@@ -655,7 +727,7 @@ int main(void) {
     make_dir("mkdir -p '%s/trees/emptytree'%s", g_home, "");
     write_var("onlyremove.conf",
               "[onlyremove]\nsrc = trees/emptytree\ndst = lib/dxmt\nremove = x86_64-windows/nvapi64.dll\n");
-    ok(strstr(vars_json(), "{k:\"onlyremove\",l:\"onlyremove\",v:\"onlyremove\",t:[\"protonish-26.3\"]}") != NULL,
+    ok(strstr(vars_json(), "{k:\"onlyremove\",l:\"onlyremove\",v:\"onlyremove\",b:\"dxmt\",t:[\"protonish-26.3\"]}") != NULL,
        "a variant that only removes is offered where the runner has the file");
 
     puts("== a tree holding nothing");
@@ -665,6 +737,13 @@ int main(void) {
                "[hollow]\nlabel = Hollow\nvariant = Backend\n"
                "src = trees/empty\ndst = lib/dxmt\n");
     ok(strcmp(vars_json(), "[]") == 0, "is not offered at all");
+
+    puts("== a variant for some games");
+    clear_vars();
+    write_var("games.conf",
+               "[games]\nvariant = Backend\nsrc = trees/one\ndst = lib/dxmt\n"
+               "apps = 287700\napps = 631510\n");
+    ok(strstr(vars_json(), ",ap:[\"287700\",\"631510\"]}") != NULL, "names its games");
 
     puts("== a label cannot break the page it renders into");
     clear_vars();
@@ -682,15 +761,22 @@ int main(void) {
                "type = choice\nchoice = a = A\nchoice = b\napps = 2483190\n");
     {
         char *j = live_json();
-        ok(j && strncmp(j, "{\"s\":0,\"r\":{\"NOTPROTON_LIVE\":1},\"f\":[{\"k\":\"NOTPROTON_LIVE\","
-                         "\"l\":\"Live \\\"one\\\", two: three\"", 87) == 0,
-           "starts with the show-all flag, the readiness and the plugin row, keys quoted");
+        ok(j && strncmp(j, "{\"s\":0,\"h\":0,\"r\":{\"NOTPROTON_LIVE\":1},\"f\":[{\"k\":\"NOTPROTON_LIVE\","
+                         "\"l\":\"Live \\\"one\\\", two: three\"", 93) == 0,
+           "starts with the show-all flag, the notice flags, the readiness and the plugin row, keys quoted");
         ok(j && strstr(j, "\"ap\":[\"2483190\"]") && strstr(j, "\"ch\":[{\"v\":\"a\",\"l\":\"A\"},"),
            "lists and nested rows have their keys quoted too");
         ok(j && strstr(j, ",\"v\":[{\"k\":\"quoted\",\"l\":\"He said \\\"go\\\" \\\\ onwards\"") != NULL,
            "carries the variant rows");
         ok(j && !strstr(j, "{k:") && !strstr(j, ",l:"), "leaves no bare key");
         ok(j && strstr(j, ",\"m\":[\"fexmac\",\"odd\\\"name\"]}") != NULL, "carries the tool list");
+        free(j);
+    }
+    np_webpatch_set_tool_builds(NULL, NULL, NULL, 0);
+    {
+        char *j = live_json();
+        ok(j && strstr(j, "\"t\":[\"protonish-26.3\",\"protonish-fex-rosetta\"]") != NULL,
+           "variants survive a refresh");
         free(j);
     }
     np_webpatch_set_tool_builds(NULL, NULL, NULL, 0);
@@ -710,11 +796,86 @@ int main(void) {
         free(j);
         unlink(flag);
     }
+    {
+        char path[1100];
+        FILE *f;
+        write_desc("52-rec.conf", "[NOTPROTON_REC]\nlabel = Rec\nimproves = 631510\nneeded_for = 287700 It crashes.\n");
+        np_support_path(path, sizeof(path), g_home, NP_DISMISSED_FIXES_FILE);
+        if ((f = fopen(path, "w"))) {
+            fputs("631510\tNOTPROTON_B\n287700\tNOTPROTON_C\n631510\tNOTPROTON_A\n"
+                  "631510\tNOTPROTON_B\nnot a line\n1\t../evil\n", f);
+            fclose(f);
+        }
+        char *j = live_json();
+        ok(j && strstr(j, "\"im\":[\"631510\"]") != NULL, "carries the games a plugin improves");
+        ok(j && strstr(j, "\"nf\":[\"287700 It crashes.\"]") != NULL, "carries the games a plugin is needed for, with what it fixes");
+        ok(j && strstr(j, ",\"x\":{\"287700\":[\"NOTPROTON_C\"],\"631510\":[\"NOTPROTON_A\",\"NOTPROTON_B\"]},\"y\":{},\"e\":") != NULL,
+           "carries what each game dismissed, once each, and nothing malformed");
+        free(j);
+        unlink(path);
+        j = live_json();
+        ok(j && strstr(j, ",\"x\":{},\"y\":{},\"e\":") != NULL, "an empty dismissal list without the file");
+        free(j);
+        np_support_path(path, sizeof(path), g_home, NP_DISMISSED_MARKS_FILE);
+        if ((f = fopen(path, "w"))) { fputs("287700\tNOTPROTON_C\n", f); fclose(f); }
+        j = live_json();
+        ok(j && strstr(j, ",\"x\":{},\"y\":{\"287700\":[\"NOTPROTON_C\"]},\"e\":") != NULL,
+           "carries the marks each game dismissed apart from its alerts");
+        unlink(path);
+        free(j);
+        char flag[1100];
+        np_support_path(flag, sizeof(flag), g_home, NP_HIDE_FIX_MARKS_FILE);
+        if ((f = fopen(flag, "w"))) fclose(f);
+        j = live_json();
+        ok(j && strncmp(j, "{\"s\":0,\"h\":2,", 13) == 0, "reports the marks turned off");
+        unlink(flag);
+        free(j);
+    }
     write_desc("51-late.conf", "[NOTPROTON_LATE]\nlabel = Late\n");
     {
         char *j = live_json();
         ok(j && strstr(j, "\"k\":\"NOTPROTON_LATE\"") != NULL, "a plugin added since is in the next answer");
         free(j);
+    }
+
+    puts("== refusals for the defaults page");
+    clear_descs();
+    write_desc("50-live.conf", "[NOTPROTON_LIVE]\nlabel = Live\n");
+    {
+        char *j = live_json();
+        ok(j && strstr(j, ",\"e\":[],\"en\":0,") != NULL, "nothing refused, an empty list");
+        free(j);
+        write_desc("53-bad.conf", "[NOTPROTON_BAD]\nlabel = Bad\nnope = 1\n[bad id]\nlabel = X\n");
+        write_var("zz-bad.conf", "[zz]\nsrc = trees/one\n");
+        j = live_json();
+        ok(j && strstr(j, ",\"e\":[{\"s\":\"NOTPROTON_BAD\",\"c\":\"unknown-field:nope\"},"
+                          "{\"s\":\"53-bad.conf\",\"c\":\"bad-id\"},"
+                          "{\"s\":\"zz\",\"c\":\"missing-required:dst\"}],\"en\":3,") != NULL,
+           "each refusal with its reason, a bad id under its file, variants too");
+        free(j);
+        write_desc("53-bad.conf", "[NOTPROTON_B0]\nx = 1\n[NOTPROTON_B1]\nx = 1\n[NOTPROTON_B2]\nx = 1\n"
+                                  "[NOTPROTON_B3]\nx = 1\n[NOTPROTON_B4]\nx = 1\n[NOTPROTON_B5]\nx = 1\n"
+                                  "[NOTPROTON_B6]\nx = 1\n[NOTPROTON_B7]\nx = 1\n[NOTPROTON_B8]\nx = 1\n");
+        j = live_json();
+        ok(j && strstr(j, "\"NOTPROTON_B7\"") && !strstr(j, "\"NOTPROTON_B8\"") && strstr(j, "],\"en\":10,"),
+           "eight are named, all are counted");
+        free(j);
+        {
+            char body[1400];
+            memset(body, 0, sizeof(body));
+            strcpy(body, "[long]\ndst = lib/dxmt\nsrc = ");
+            memset(body + strlen(body), 'a', 1100);
+            strcat(body, "\n");
+            clear_vars();
+            write_desc("53-bad.conf", "# emptied\n");
+            write_var("long.conf", body);
+            j = live_json();
+            ok(j && strstr(j, "{\"s\":\"long\",\"c\":\"bad-value:src\"}") != NULL, "a src too long to use is a bad src");
+            free(j);
+            clear_vars();
+        }
+        write_desc("53-bad.conf", "# emptied\n");
+        clear_vars();
     }
 
     puts("== a missing variant directory");

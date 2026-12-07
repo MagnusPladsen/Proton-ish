@@ -41,7 +41,7 @@ resolve() {
   NOTPROTON_RUNNER_VARIANT="$1" NOTPROTON_VARIANT_REBUILD="${2:-}" \
     HOME="$work" np_support="$work" np_runtime=crossover np_build="26.3" np_flavor="${3:-rosetta}" \
     log="$work/log" PATH="$PATH" \
-    sh -c '. "$1/block.sh"; printf "%s" "$CX_ROOT"' sh "$work"
+    sh -ec '. "$1/block.sh"; printf "%s" "$CX_ROOT"' sh "$work"
 }
 
 # Each build is named crossover-<build>+<names>@<hash>, so the newest one is the current one.
@@ -799,6 +799,115 @@ ok "leftovers stay while a build holds the lock" "$([ -d "$scratch.new" ] && ech
 wait "$held"
 resolve gc > /dev/null
 ok "and go once it doesn't" "$([ -e "$scratch.new" ] || [ -e "$scratch.old" ] || [ -e "$trash" ] || echo gone)" "gone"
+
+echo "== a plugin brings its variants"
+for t in vr plain; do
+  mkdir -p "$work/trees/$t/x86_64-windows"
+  dll "$work/trees/$t/x86_64-windows/d3d11.dll" "$t"
+  desc "$t-dxmt" <<CONF
+variant = Graphics
+src     = trees/$t
+dst     = lib/dxmt
+CONF
+done
+mkdir -p "$work/trees/extra/x86_64-windows" "$work/plugins"
+dll "$work/trees/extra/x86_64-windows/extra.dll" extra
+desc extra <<CONF
+variant = Loader
+src     = trees/extra
+dst     = lib/wine
+CONF
+desc elsewhere <<CONF
+variant = Loader
+src     = trees/extra
+dst     = lib/wine
+build   = 99.9
+CONF
+cat > "$work/plugins/50-vr.conf" <<CONF
+[NOTPROTON_VR]
+label    = VR
+variants = vr-dxmt
+[NOTPROTON_VR_MIRROR]
+label    = Mirror
+depends  = NOTPROTON_VR
+variants = vr-dxmt
+[NOTPROTON_OTHER]
+label    = Other
+variants = plain-dxmt
+[NOTPROTON_GONE]
+label    = Gone
+variants = missing
+[NOTPROTON_ELSE]
+label    = Elsewhere
+variants = elsewhere
+[NOTPROTON_BOTH]
+label    = Both
+variants = vr-dxmt
+variants = extra
+CONF
+presolve() {
+  ( for kv in $2; do export "${kv?}"; done; resolve "$1" )
+}
+
+: > "$work/log"
+ok "plugin on" "$(presolve '' NOTPROTON_VR=1)" "$(newest vr-dxmt)"
+logged "logged" "NOTPROTON_VR adds variant vr-dxmt"
+ok "variant tree" "$(tr -d '\000' < "$(newest vr-dxmt)/lib/dxmt/x86_64-windows/d3d11.dll")" \
+  "Wine builtin DLLvr"
+ok "plugin off" "$(presolve '' NOTPROTON_VR=0)" "$base"
+ok "sub-option, parent off" "$(presolve '' NOTPROTON_VR_MIRROR=1)" "$base"
+ok "sub-option shares parent's variant" \
+  "$(presolve '' 'NOTPROTON_VR=1 NOTPROTON_VR_MIRROR=1')" "$(newest vr-dxmt)"
+ok "missing variant" "$(presolve '' NOTPROTON_GONE=1)" "$base"
+: > "$work/log"
+ok "variant for other builds" "$(presolve '' NOTPROTON_ELSE=1)" "$base"
+logged "plugin kept without it" "NOTPROTON_ELSE has no variant for this tool, runs without one"
+ok "launch variant, other group" "$(presolve extra NOTPROTON_VR=1)" \
+  "$(newest extra+vr-dxmt)"
+ok "two variants" "$(presolve '' NOTPROTON_BOTH=1)" "$(newest extra+vr-dxmt)"
+
+asked() {
+  ( for kv in $2; do export "${kv?}"; done
+    NOTPROTON_RUNNER_VARIANT="$1" HOME="$work" np_support="$work" np_build="26.3" np_flavor=rosetta \
+      log="$work/log" PATH="$PATH" sh -c '. "$1/block.sh"; printf "%s" "$np_variant_asked"' sh "$work" )
+}
+ok "launch variant asked once" "$(asked vr-dxmt NOTPROTON_VR=1)" "vr-dxmt"
+ok "same runner" "$(presolve vr-dxmt NOTPROTON_VR=1)" "$(newest vr-dxmt)"
+
+: > "$work/log"
+ok "launch variant wins" "$(presolve plain-dxmt NOTPROTON_VR=1)" "$(newest plain-dxmt)"
+logged "plugin skipped" \
+  "NOTPROTON_VR skipped, launch options picked plain-dxmt for Graphics"
+: > "$work/log"
+ok "unusable launch variant" \
+  "$(presolve notinstalled NOTPROTON_VR=1)" "$(newest vr-dxmt)"
+: > "$work/log"
+ok "first plugin wins" "$(presolve '' 'NOTPROTON_VR=1 NOTPROTON_OTHER=1')" \
+  "$(newest vr-dxmt)"
+logged "second plugin skipped" \
+  "NOTPROTON_OTHER skipped, NOTPROTON_VR picked vr-dxmt for Graphics"
+
+cat > "$work/plugins/60-backend.conf" <<CONF
+[NOTPROTON_DXMT_ONLY]
+label             = DXMT only
+graphics_backends = dxmt
+variants          = plain-dxmt
+CONF
+ok "a backend row with Automatic" "$(presolve '' 'NOTPROTON_DXMT_ONLY=1 verb=waitforexitandrun')" "$base"
+echo CX_GRAPHICS_BACKEND=dxmt > "$work/defaults-rosetta"
+ok "the panel's default backend picks its variant" \
+  "$(presolve '' 'NOTPROTON_DXMT_ONLY=1 verb=waitforexitandrun')" "$(newest plain-dxmt)"
+rm -f "$work/defaults-rosetta" "$work/plugins/60-backend.conf"
+
+cat > "$work/plugins/61-trim.conf" <<CONF
+[NOTPROTON_TRIM]
+label    = Trim
+variants = onlyremove
+CONF
+: > "$work/log"
+ok "a plugin's variant that only removes is picked" "$(presolve '' NOTPROTON_TRIM=1)" "$(newest onlyremove)"
+ok "after another variant was read" "$(presolve vr-dxmt NOTPROTON_TRIM=1)" "$(newest onlyremove+vr-dxmt)"
+rm -f "$work/plugins/61-trim.conf"
 
 [ "$fail" -eq 0 ] || exit 1
 echo "==> runnervariantcheck: variants build on demand, refuse bad trees and fall back"

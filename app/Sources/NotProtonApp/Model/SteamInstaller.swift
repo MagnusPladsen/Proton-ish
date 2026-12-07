@@ -39,6 +39,7 @@ struct InstallOutcome: Sendable {
     let signatureDatabases: Int
     let backedUpPlist: Bool
     let bridgeStaged: Int
+    var permissionsResetFailed = false
 }
 
 enum SteamInstaller {
@@ -60,10 +61,12 @@ enum SteamInstaller {
         signatures: URL = SupportPaths.signatures,
         fonts: URL = SupportPaths.fonts,
         overlayShim: URL = SupportPaths.overlayShim,
+        pluginHost: URL = SupportPaths.pluginHost,
         iconmaker: URL = SupportPaths.iconmaker,
         appinfo: URL = SupportPaths.appinfo,
         highballEnv: URL = SupportPaths.highballEnv,
         highballDB: URL = SupportPaths.highballDB,
+        ownlaunch: URL = SupportPaths.ownlaunch,
         deployedVersion: URL = SupportPaths.deployedVersion,
         backups: URL = SupportPaths.backups,
         compatTools: URL = SupportPaths.Steam.compatTools,
@@ -78,7 +81,7 @@ enum SteamInstaller {
         },
         stopClient: ClientStopper = stopTheClient,
         register: BundleRegistrar = { SteamBundle.register($0) },
-        resetInputAccess: () -> Void = resetInputAccess,
+        resetPermissions: () -> Bool = { SteamBundle.resetPermissions() },
         requirement: (URL) -> String? = designatedRequirement(of:),
         signedRequirement: URL = SignedRequirement.file,
         report: @escaping @Sendable (InstallPhase) -> Void = { _ in }
@@ -107,8 +110,9 @@ enum SteamInstaller {
         let tools = CompatToolList.installed(runners: runners, file: support.appending(path: "tools"))
         let files = DeploymentContent.files(
             payload: payload, bridgePayload: bridgeLocated, app: app, bridge: bridge,
-            signatures: signatures, fonts: fonts, overlayShim: overlayShim, iconmaker: iconmaker, appinfo: appinfo,
-            highballEnv: highballEnv, highballDB: highballDB, compatTools: compatTools, tools: tools, runners: runners)
+            signatures: signatures, fonts: fonts, overlayShim: overlayShim, pluginHost: pluginHost, iconmaker: iconmaker,
+            appinfo: appinfo, ownlaunch: ownlaunch, highballEnv: highballEnv, highballDB: highballDB,
+            compatTools: compatTools, tools: tools, runners: runners)
         let content = try DeploymentContent.inspect(files: files, bundled: build, installed: previousBuild,
                                                    legacyVersion: SteamBundle.deployedVersion(at: deployedVersion))
         guard content != .newerInstalled else {
@@ -161,6 +165,7 @@ enum SteamInstaller {
         try removeStaleFonts(in: fonts, keeping: payload.fonts)
 
         var backedUp = false
+        var resetFailed = false
         if patching {
             report(.settingInsert)
             backedUp = try backUpPlist(plist, into: backups)
@@ -178,13 +183,13 @@ enum SteamInstaller {
                 try signSteamBundle(app)
             } catch {
                 revertPlist(priorPlist, at: plist, app: app)
-                if requirement(app) != priorRequirement { resetInputAccess() }
+                if requirement(app) != priorRequirement, !resetPermissions() { resetFailed = true }
                 throw error
             }
             let signed = requirement(app)
             if SignedRequirement.needsReset(prior: priorRequirement,
                                             recorded: SignedRequirement.read(at: signedRequirement), signed: signed) {
-                resetInputAccess()
+                if !resetPermissions() { resetFailed = true }
             }
             if let signed {
                 do { try SignedRequirement.record(signed, at: signedRequirement) } catch {
@@ -226,7 +231,8 @@ enum SteamInstaller {
             build: build,
             signatureDatabases: payload.signatures.count,
             backedUpPlist: backedUp,
-            bridgeStaged: bridgeResult.staged.count
+            bridgeStaged: bridgeResult.staged.count,
+            permissionsResetFailed: resetFailed
         )
     }
 
@@ -436,21 +442,5 @@ enum SteamInstaller {
             .map { String($0.dropFirst("designated => ".count)) }
     }
 
-    // macOS does not automatically clear a pre-existing input access approval, so it needs to be cleared
-    // or Steam Input will silently not work.
-    static let inputAccessServices = ["Accessibility", "PostEvent", "ListenEvent"]
-
-    static func resetInputAccess() {
-        for service in failedInputAccessResets() {
-            AppLog.note("install: could not reset \(service) for Steam")
-        }
-    }
-
-    static func failedInputAccessResets() -> [String] {
-        inputAccessServices.filter { service in
-            let result = try? Shell.run("/usr/bin/tccutil", ["reset", service, "com.valvesoftware.steam"])
-            return result?.succeeded != true
-        }
-    }
 
 }

@@ -65,7 +65,7 @@ const settingsRow = (ns, re) => ns.find(x => x.type === 'Field' && re.test(x.pro
   x.props.children.props.className === 'MSCXSetBtn');
 const fieldButton = (ns, re) => { const f = settingsRow(ns, re); return f && f.props.children; };
 const field = (ns, label) => ns.find(x => x.type === 'FieldDropdown' && x.props.label === label);
-const row = (ns, label) => ns.find(x => x.type === 'Toggle' && x.props.label === label);
+const row = (ns, label) => ns.find(x => (x.type === 'Toggle' || x.type === 'ToggleField') && x.props.label === label);
 
 function openPage(form, builds, { tool, reply, data, lang } = {}) {
   const g = data ? { document: { documentElement: { lang: 'en' } } } : globalsWith(SAVED);
@@ -130,10 +130,9 @@ async function showAllCases(form) {
   const label = 'Game-Specific Plugins Are Shown as Available for Every Game';
   let { g, sent, r } = openPage(form, BUILDS);
   t.ok(row(r(), label) && row(r(), label).props.checked === false, 'off by default');
-  const sec = r().find(x => x.type === 'Section' && x.props.label === 'Proton-ish Plugin System');
   const secs = r().filter(x => x.type === 'Section').map(x => x.props.label);
-  t.ok(sec && secs[secs.length - 1] === 'Proton-ish Plugin System',
-       `in its own section at the bottom (${secs.join(', ')})`);
+  t.ok(secs.indexOf('Proton-ish') >= 0 && secs.indexOf('Proton-ish') < secs.indexOf('Default Compatibility Settings'),
+       `in its own section above the defaults (${secs.join(', ')})`);
   row(r(), label).props.onChange(true);
   await settle(); await settle();
   t.ok(sent.length === 1 && sent[0].route === 'Protonish.SetShowAllPlugins#1' && sent[0].appid === 1,
@@ -147,6 +146,62 @@ async function showAllCases(form) {
   row(r(), label).props.onChange(true);
   await settle(); await settle();
   t.ok(g.MSCXShowAllPlugins === false && row(r(), label).props.checked === false, 'refused stays off');
+  return t.failed;
+}
+
+async function refusedCases(form) {
+  const t = runner(form + ' refused plugins');
+  if (form === 'component') return t.failed;
+  const bad = () => r().find(x => x.type === 'Field' && / not loaded$/.test(x.props.label));
+  const lines = () => (bad().props.description || []).map(d => d.props.children);
+  let { g, r } = openPage(form, BUILDS);
+  t.ok(!bad(), 'nothing refused, no row');
+  const live = (e, en) => ({ s: 0, h: 0, r: {}, f: [], v: [], x: {}, y: {}, m: [], e, en });
+  g.MSCXLive = live([{ s: 'NOTPROTON_A', c: 'unknown-field:wibble' }], 1);
+  t.ok(bad() && bad().props.label === 'A plugin was not loaded'
+       && lines().join('|') === 'NOTPROTON_A: \u201cwibble\u201d is not a field that this version of Proton-ish recognizes',
+       `one refusal (${bad() && lines().join('|')})`);
+  g.MSCXLive = live([{ s: 'NOTPROTON_B', c: 'slider-shape' }, { s: 'NOTPROTON_C', c: 'bad-default' },
+                     { s: '10-x.conf', c: 'no-header' }, { s: 'NOTPROTON_D', c: 'limit' },
+                     { s: 'NOTPROTON_E', c: 'limit' }, { s: 'NOTPROTON_F', c: 'limit:build' },
+                     { s: 'NOTPROTON_G', c: 'row-too-long:env' }, { s: 'NOTPROTON_H', c: 'bad-type:toggle' }], 12);
+  t.ok(bad() && bad().props.label === '12 plugins were not loaded' && lines().join('|') === [
+    'NOTPROTON_B: The slider\'s values are invalid', 'NOTPROTON_C: \u201cdefault\u201d has an invalid value',
+    '10-x.conf: The file doesn\'t start with a header', 'There are too many plugin rows',
+    'NOTPROTON_F: \u201cbuild\u201d is duplicated too many times', 'NOTPROTON_G: The row is too long',
+    'NOTPROTON_H: \u201ctoggle\u201d is not a row type that Proton-ish supports', 'and 4 more'].join('|'),
+    `several, one line each (${bad() && lines().join('|')})`);
+  g.MSCXLive = live([{ s: 'NOTPROTON_I', c: "unknown-field:$'x" }], 1);
+  t.ok(bad() && lines().join('|') === 'NOTPROTON_I: \u201c$\'x\u201d is not a field that this version of Proton-ish recognizes',
+       `a $ in a field name is shown as written (${bad() && lines().join('|')})`);
+  return t.failed;
+}
+
+async function fixNoticeCases(form) {
+  const t = runner(form + ' fix notices');
+  if (form === 'component') return t.failed;
+  const alert = 'Hide the \u201cFixes for This Game\u201d Alert', mark = 'Hide Alerts on Individual Plugins';
+  let { g, sent, r } = openPage(form, BUILDS);
+  t.ok(row(r(), alert) && row(r(), alert).props.checked === false
+       && row(r(), mark) && row(r(), mark).props.checked === false, 'both off by default');
+  t.ok(row(r(), mark).props.description.startsWith('By default, a plugin in a game'), 'the plugin alerts setting explains itself');
+  row(r(), mark).props.onChange(true);
+  await settle(); await settle();
+  t.ok(sent.length === 1 && sent[0].route === 'Protonish.SetFixNotices#1' && sent[0].appid === 2,
+       `hiding the marks sends 2 (${JSON.stringify(sent)})`);
+  t.ok(g.MSCXFixNotices === 2 && row(r(), mark).props.checked === true && row(r(), alert).props.checked === false,
+       'and only the marks show as hidden');
+  row(r(), alert).props.onChange(true);
+  await settle(); await settle();
+  t.ok(sent[1] && sent[1].appid === 3 && g.MSCXFixNotices === 3, 'hiding the alert as well sends 3');
+  row(r(), mark).props.onChange(false);
+  await settle(); await settle();
+  t.ok(sent[2] && sent[2].appid === 1 && g.MSCXFixNotices === 1, 'showing the marks again keeps the alert hidden');
+
+  ({ g, sent, r } = openPage(form, BUILDS, { reply: () => REFUSED }));
+  row(r(), alert).props.onChange(true);
+  await settle(); await settle();
+  t.ok(row(r(), alert).props.checked === false, 'refused stays off');
   return t.failed;
 }
 
@@ -341,7 +396,7 @@ for (const form of Object.keys(FORMS)) {
 
   {
     const HUD = JSON.stringify([{ k: 'NOTPROTON_HUD', l: 'Hud', on: '1', off: '', dep: '', d: '',
-                                  ev: ['MTL_HUD_ENABLED=1'] }]).replace(/"(\w+)":/g, '$1:');
+                                  cw: ['*'], ev: ['MTL_HUD_ENABLED=1'] }]).replace(/"(\w+)":/g, '$1:');
     const { render: PF } = panel(emit, form,
       Object.assign(globalsWith(SAVED), liveList(HUD, ['fexmac'])), { fexTools: FEX_TOOLS, feats: HUD });
     const hud = walk(PF({ details: details('', { strCompatToolName: 'fexmac' }) }))
@@ -538,6 +593,8 @@ for (const form of Object.keys(FORMS)) {
   failed += splicedCases(form);
   failed += await italianCases(form);
   failed += await showAllCases(form);
+  failed += await fixNoticeCases(form);
+  failed += await refusedCases(form);
 }
 return failed;
 }

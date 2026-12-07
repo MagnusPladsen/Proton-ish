@@ -166,6 +166,7 @@ const char *np_compat_fallback_tool_name(void);
 size_t np_compat_fex_tools(const char **names, size_t max);
 size_t np_compat_tool_builds(const char **names, const char **builds, const char **archs,
                              size_t max);
+size_t np_compat_tool_flavors(const char **names, const char **flavors, size_t max);
 
 size_t np_compat_mac_tools(const char **names, size_t max);
 
@@ -185,11 +186,14 @@ uint32_t np_compat_manager_tools_max(void);
 // Absolute path to the directory of the first tool in the app's list, or NULL.
 const char *np_compat_tool_dir(void);
 
-// True when the launch command runs a NotProton compatibility tool.
+// True when the launch command runs any compatibility tool.
 int np_compat_runs_tool(const char *cmd);
 
 // True when the app is set to run with a NotProton compatibility tool.
 int np_compat_app_runs_tool(uint32_t appid);
+
+// True when the app's tool is a folder directly in compatibilitytools.d.
+int np_compat_app_runs_any_tool(uint32_t appid);
 
 // NULL when the app doesn't have a Steam Play compatibility tool.
 const char *np_compat_app_tool_dir(uint32_t appid);

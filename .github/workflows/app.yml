@@ -67,11 +67,11 @@ jobs:
       - name: Build the dylib
         run: make all
 
-      - name: Build the overlay shim
-        run: make overlay-shim
+      - name: Build the overlay shim and plugin host
+        run: make overlay-shim plugin-host
 
       - name: Build helpers
-        run: make iconmaker appinfo
+        run: make iconmaker appinfo ownlaunch
 
       - name: Build the bridge
         run: make bridge
@@ -157,6 +157,8 @@ jobs:
           make -s peicon-fixtures
           make -s panel-behavior
           make -s spawn-env
+          make -s access-check
+          make -s ownlaunch-check
           make -s spawn-live
           make -s activatecheck
           make -s compatcheck
@@ -167,14 +169,16 @@ jobs:
           make -s defaults-drift
           make -s shortcutcheck
           make -s launch-shell
+          make -s pluginlaunch-check
           make -s envcheck
           make -s envpasscheck
           make -s featcheck
           make -s featstagecheck
-          make -s npload-tests
+          make -s plugin-host-tests
           make -s conf-fixtures
           make -s confcheck
           make -s runnervariantcheck
+          make -s nativecheck
           make -s buildcheck
           make -s settingscheck
           make -s routecheck

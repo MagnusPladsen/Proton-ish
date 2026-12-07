@@ -1,6 +1,8 @@
 // On the FEX build the panel drops the controls that cannot take effect there, and
 // the Rosetta build keeps every one of them.
 'use strict';
+const fs = require('fs');
+const path = require('path');
 const { panel, walk, details, runner, FORMS } = require('./harness');
 
 const emit = process.argv[2];
@@ -135,6 +137,86 @@ for (const form of Object.keys(FORMS)) {
        'another backend is not a reason to write');
   t.ok(choose('-novid CX_GRAPHICS_BACKEND=d3dmetal', 'protonish-fex') === null,
        'text after the game, not set before %command%, is left alone');
+  failed += t.failed;
+}
+
+for (const form of Object.keys(FORMS)) {
+  const globals = { document: { documentElement: { lang: 'en' } },
+                    MSCXLive: { s: 0, r: {}, f: [], v: [], m: ['fexmac'] } };
+  const { pick, written } = panel(emit, form, globals, { fexTools: FEX_TOOLS });
+  const t = runner(`${form}, picking a macOS tool`);
+  const choose = (opts, tool = 'fexmac') => {
+    written.length = 0;
+    pick(details(opts), tool);
+    return written.length ? written[written.length - 1].opts : null;
+  };
+  const keys = [...fs.readFileSync(path.join(__dirname, '../../feats/defaults.c'), 'utf8')
+    .matchAll(/^\s*\{ "([A-Z0-9_]+)",\s+(?:ROSETTA|FEX)/gm)].map(m => m[1]);
+  t.ok(keys.length > 10, `the default settings are found (${keys.length})`);
+  for (const k of keys)
+    t.ok(choose(`${k}=1 %command%`) === '', `${k} is removed`);
+  t.ok(choose('WINEMSYNC=1 ROSETTA_ADVERTISE_AVX=1 D3DM_ENABLE_METALFX=1 MTL_HUD_ENABLED=1 %command%') === '',
+       'Half-Life 2\'s options are cleared');
+  t.ok(choose('NOTPROTON_FEX_OVERLAY=1 NOTPROTON_ENV_FOO=1 NOTPROTON_HUD=1 %command%') === '',
+       'Proton-ish\'s own variables and plugin rows are removed');
+  t.ok(choose('WINEMSYNC=1 %command% -novid +map x') === '%command% -novid +map x',
+       'the game\'s arguments stay');
+  t.ok(choose('WINEMSYNC=1 MY_VAR=1 %command%') === 'MY_VAR=1 %command%', 'other variables stay');
+  t.ok(choose("/usr/bin/env NOTPROTON_PLUGIN_LIBS='/a b.dylib' WINEMSYNC=1 %command%")
+       === "/usr/bin/env NOTPROTON_PLUGIN_LIBS='/a b.dylib' %command%",
+       'the plugin list for the macOS tool stays');
+  t.ok(choose('/usr/bin/env WINEMSYNC=1 %command%') === '', 'an env call left with nothing goes too');
+  t.ok(choose('MY_VAR=1 %command%') === null, 'nothing to remove writes nothing');
+  t.ok(choose('WINEMSYNC=1 %command%', 'fexmac-elf') === null, 'a tool not in the list is left alone');
+  t.ok(choose('-novid WINEMSYNC=1') === null, 'text after the game is left alone');
+  failed += t.failed;
+}
+
+for (const form of Object.keys(FORMS)) {
+  const f = [
+    { k: 'NOTPROTON_HUD', l: 'Hud', on: '1', cw: ['*'], rq: '/lib/libhud.dylib', ar: 3,
+      ev: ['HUD=1', 'HUD_PATH=/a'] },
+    { k: 'NOTPROTON_ENV_HUD_POS', l: 'Pos', on: '1', cw: ['*'], ty: 'choice' },
+    { k: 'NOTPROTON_CXONLY', l: 'Cx', on: '1', rq: '/lib/cx.dylib', ar: 3, ev: ['CX=1'] },
+    { k: 'NOTPROTON_BAD', l: 'Bad', on: '1', cw: ['*'], rq: '/lib/bad.dylib', ar: 0 },
+    { k: 'NOTPROTON_STAGED', l: 'Staged', on: '1', cw: ['*'], ev: ['ST=1'], rn: 1 },
+  ];
+  const globals = { document: { documentElement: { lang: 'en' } },
+                    MSCXLive: { s: 0, r: {}, f, v: [], m: ['fexmac'] } };
+  const { pick, written } = panel(emit, form, globals, { fexTools: FEX_TOOLS });
+  const t = runner(`${form}, carrying plugins to a macOS tool`);
+  const choose = (opts, tool = 'fexmac') => {
+    written.length = 0;
+    pick(details(opts), tool);
+    return written.length ? written[written.length - 1].opts : null;
+  };
+  t.ok(choose('NOTPROTON_HUD=1 NOTPROTON_ENV_HUD_POS=tl %command%')
+       === '/usr/bin/env NOTPROTON_PLUGIN_LIBS=/lib/libhud.dylib HUD=1 HUD_PATH=/a HUD_POS=tl %command%',
+       'a plugin saved for CrossOver is carried over in the shared form');
+  t.ok(choose('NOTPROTON_CXONLY=1 %command%') === '', 'one that is not for the tool is dropped');
+  t.ok(choose('NOTPROTON_BAD=1 %command%') === '', 'and so is one whose dylib is not a Mach-O');
+  t.ok(choose('NOTPROTON_STAGED=1 %command%') === '', 'and one only our runner can deliver');
+  t.ok(choose('/usr/bin/env HUD_PATH=/b NOTPROTON_HUD=1 %command%')
+       === '/usr/bin/env NOTPROTON_PLUGIN_LIBS=/lib/libhud.dylib HUD=1 HUD_PATH=/b:/a %command%',
+       'a *_PATH variable gets the plugin\'s entry added to it');
+  t.ok(choose('NOTPROTON_HUD=0 %command%') === '', 'a plugin switched off is not carried');
+  t.ok(choose('HUD_POS=br NOTPROTON_ENV_HUD_POS=tl %command%') === 'HUD_POS=br %command%',
+       'a value already saved under its own name wins');
+  failed += t.failed;
+}
+
+{
+  const t = runner('reserved names');
+  const run = fs.readFileSync(path.join(__dirname, '../../feats/compat_run.sh'), 'utf8');
+  const web = fs.readFileSync(path.join(__dirname, '../../feats/webpatch.c'), 'utf8');
+  const sh = /np_env_reserved\(\) \{\n  case "\$1" in\n([\s\S]*?\)\n)/.exec(run);
+  const js = /"npRes=n=>\/\^\(([\s\S]*?)\)\$\/\.test\(n\),"/.exec(web);
+  const norm = l => [...new Set(l.split('|').map(x => x.replace(/\\\\w\*|\*/, '*').trim()))].sort().join(' ');
+  t.ok(sh && js, 'both lists are found');
+  if (sh && js)
+    t.ok(norm(sh[1].replace(/[()\\\n]/g, ' ').replace(/\s+/g, ' ').replace(/ \| /g, '|').replace(/\|\s*$/, ''))
+         === norm(js[1].replace(/"\s*\\\s*"/g, '')),
+         'the panel refuses the same names the run script does');
   failed += t.failed;
 }
 

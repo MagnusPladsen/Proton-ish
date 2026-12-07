@@ -49,10 +49,12 @@ enum AppLog {
         lines.append(
             "state payload staged=\(payload.present)/\(payload.expected) "
                 + "overlayShim=\(payload.overlayShimPresent) "
+                + "pluginHost=\(payload.pluginHostPresent) "
                 + "iconmaker=\(payload.iconmakerPresent) "
                 + "appinfo=\(payload.appinfoPresent) "
                 + "highballEnv=\(payload.highballEnvPresent) "
                 + "highballDB=\(payload.highballDBPresent) "
+                + "ownlaunch=\(payload.ownlaunchPresent) "
                 + "signatures=\(payload.signatureDatabase ?? "none") "
                 + "legacycompat=\(payload.legacyCompatPresent)/\(payload.legacyCompatExpected)"
         )

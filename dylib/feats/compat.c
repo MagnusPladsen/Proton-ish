@@ -63,6 +63,26 @@ static const char TOOL_DECLARATION_FMT[] =
     "}\n";
 
 #include "compat_run.h"  // RUN_SCRIPT, generated from compat_run.sh
+#include "native_run.h"  // NATIVE_RUN_SCRIPT, generated from native_run.sh
+
+// Steam offers it for games with a Mac build. Not protonish*, so it gets no runner or prefix rows.
+#define NATIVE_TOOL_NAME    "np-native"
+#define NATIVE_TOOL_DISPLAY "Native (with plugins)"
+
+static const char NATIVE_TOOL_DECLARATION[] =
+    "\"compatibilitytools\"\n"
+    "{\n"
+    "  \"compat_tools\"\n"
+    "  {\n"
+    "    \"" NATIVE_TOOL_NAME "\"\n"
+    "    {\n"
+    "      \"install_path\" \".\"\n"
+    "      \"display_name\" \"" NATIVE_TOOL_DISPLAY "\"\n"
+    "      \"from_oslist\" \"macos\"\n"
+    "      \"to_oslist\" \"macos\"\n"
+    "    }\n"
+    "  }\n"
+    "}\n";
 
 static int write_file(const char *path, const char *content, int executable) {
     FILE *f = fopen(path, "w");
@@ -749,6 +769,41 @@ static void remove_unlisted_tools(const char *tools_dir) {
     closedir(dir);
 }
 
+static int write_native_tool(const char *tools_dir) {
+    char dir[576];
+    snprintf(dir, sizeof(dir), "%s/%s", tools_dir, NATIVE_TOOL_NAME);
+    if (ensure_dir(dir) != 0) {
+        NP_WARN("np_compat_ensure_tool_manifest: cannot create %s", dir);
+        return -1;
+    }
+
+    char path[704];
+    int wrote = 0;
+
+    snprintf(path, sizeof(path), "%s/compatibilitytool.vdf", dir);
+    if (write_file(path, NATIVE_TOOL_DECLARATION, 0) == 0) wrote++;
+    else NP_WARN("np_compat_ensure_tool_manifest: failed to write %s", path);
+
+    snprintf(path, sizeof(path), "%s/toolmanifest.vdf", dir);
+    if (access(path, F_OK) != 0) {
+        if (write_file(path, TOOL_MANIFEST, 0) == 0) wrote++;
+        else NP_WARN("np_compat_ensure_tool_manifest: failed to write %s", path);
+    }
+
+    snprintf(path, sizeof(path), "%s/run", dir);
+    if (write_file(path, NATIVE_RUN_SCRIPT, 1) == 0) wrote++;
+    else NP_WARN("np_compat_ensure_tool_manifest: failed to write %s", path);
+
+    // No build file, or np_compat_adopt_tools would adopt it.
+    snprintf(path, sizeof(path), "%s/flavor", dir);
+    if (write_file(path, "native\n", 0) == 0) wrote++;
+    else NP_WARN("np_compat_ensure_tool_manifest: failed to write %s", path);
+
+    if (wrote > 0)
+        NP_LOG("np_compat_ensure_tool_manifest: wrote %d file(s) to %s", wrote, dir);
+    return 0;
+}
+
 int np_compat_ensure_tool_manifest(void) {
     char tools_dir[512];
     if (tools_dir_path(tools_dir, sizeof(tools_dir)) != 0) return -1;
@@ -760,9 +815,11 @@ int np_compat_ensure_tool_manifest(void) {
 
     load_tool_list_once();
 
-    if (!g_tool_list_present) return 0;
+    // Needs no runner, so it's written even without a tool list.
+    int failed = write_native_tool(tools_dir) != 0;
 
-    int failed = 0;
+    if (!g_tool_list_present) return failed ? -1 : 0;
+
     for (int i = 0; i < g_tool_count; i++)
         failed |= write_tool(&g_tools[i]) != 0;
 
@@ -791,29 +848,27 @@ const char *np_compat_tool_dir(void) {
     return g_tool_dir[0] ? g_tool_dir : NULL;
 }
 
-static int adopted(const char *name, size_t n) {
-    for (int i = 0; i < g_adopted_count; i++)
-        if (strlen(g_adopted[i].name) == n && memcmp(g_adopted[i].name, name, n) == 0) return 1;
-    return 0;
+static const char g_tools_d[] = "/compatibilitytools.d/";
+
+static const char *after_tool_name(const char *at) {
+    const char *p = at + sizeof(g_tools_d) - 1, *name = p;
+    while (is_name_char(*p, "._-"))
+        p++;
+    if (p == name || *name == '.') return NULL;
+    if (strncmp(p, "/.", 2) == 0) p += 2;
+    return p;
 }
 
 int np_compat_runs_tool(const char *cmd) {
-    static const char lead[]    = "/compatibilitytools.d/";
-    static const char run[]     = "'" TOOL_RUN " ";
-    static const char run_dot[] = "/.'" TOOL_RUN " ";
     if (!cmd) return 0;
 
-    for (const char *at = strstr(cmd, lead); at; at = strstr(at + 1, lead)) {
-        const char *name = at + sizeof(lead) - 1;
-        const char *p = name;
-        while (is_name_char(*p, "._-"))
+    for (const char *at = strstr(cmd, g_tools_d); at; at = strstr(at + 1, g_tools_d)) {
+        const char *p = after_tool_name(at);
+        if (!p || strncmp(p, "'/", 2) != 0) continue;
+        const char *exe = p += 2;
+        while (*p && *p != ' ' && *p != '/' && *p != '\'' && *p != '"')
             p++;
-        if (strncmp(p, run, sizeof(run) - 1) != 0 && strncmp(p, run_dot, sizeof(run_dot) - 1) != 0)
-            continue;
-        size_t n = (size_t)(p - name);
-        if ((n >= strlen(TOOL_DIR_NAME) && strncmp(name, TOOL_DIR_NAME, strlen(TOOL_DIR_NAME)) == 0)
-            || adopted(name, n))
-            return 1;
+        if (p > exe && (!*p || *p == ' ')) return 1;
     }
     return 0;
 }
@@ -1090,6 +1145,18 @@ static const char *app_tool_name(uint32_t appid) {
 
 int np_compat_app_runs_tool(uint32_t appid) {
     return app_tool_name(appid) != NULL;
+}
+
+int np_compat_app_runs_any_tool(uint32_t appid) {
+    const uint8_t *tool = np_compat_tool_for_app(g_manager, appid);
+    if (!tool || g_layout_bad) return 0;
+    const char *dir = *(const char *const *)(tool + np_compat_tool_off(COMPAT_TOOL_INSTALL_OFF));
+    if (!dir || !np_plausible_addr((uint64_t)(uintptr_t)dir)) return 0;
+    for (const char *at = strstr(dir, g_tools_d); at; at = strstr(at + 1, g_tools_d)) {
+        const char *p = after_tool_name(at);
+        if (p && (!*p || strcmp(p, "/") == 0)) return 1;
+    }
+    return 0;
 }
 
 const char *np_compat_app_tool_dir(uint32_t appid) {
@@ -1389,6 +1456,24 @@ size_t np_compat_tool_builds(const char **names, const char **builds, const char
         names[n] = t->name;
         builds[n] = t->build;
         archs[n] = strcmp(t->flavor, "fex") == 0 ? "aarch64" : "x86_64";
+        n++;
+    }
+    return n;
+}
+
+size_t np_compat_tool_flavors(const char **names, const char **flavors, size_t max) {
+    load_tool_list_once();
+    size_t n = 0;
+    for (int i = 0; i < g_tool_count + g_adopted_count && n < max; i++) {
+        const tool_entry_t *t = i < g_tool_count ? &g_tools[i] : &g_adopted[i - g_tool_count];
+        if (!*t->flavor) continue;
+        names[n] = t->name;
+        flavors[n] = t->flavor;
+        n++;
+    }
+    if (n < max) {
+        names[n] = NATIVE_TOOL_NAME;
+        flavors[n] = "native";
         n++;
     }
     return n;

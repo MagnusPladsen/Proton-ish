@@ -6,7 +6,7 @@
 #define NP_CONF_LINE     2048
 #define NP_CONF_ID_MAX    192
 #define NP_CONF_REC_BUF  4096   // a record's fields, names and values together
-#define NP_CONF_RECORDS_MAX 32  // per directory, counted across its files
+#define NP_CONF_RECORDS_MAX 512  // per directory, counted across its files
 
 typedef enum { NP_CONF_PLUGIN, NP_CONF_VARIANT } np_conf_kind;
 
@@ -27,6 +27,21 @@ int np_conf_count(const np_conf_rec_t *rec, const char *name);
 int np_conf_num(const char *v);
 // The length of a choice's value, and its label, or NULL when it names none.
 size_t np_conf_choice(const char *v, const char **label);
+
+// Keep in sync with np_home_path in compat_run.sh.
+int np_conf_home_path(char *out, size_t size, const char *home, const char *rel);
+
+typedef struct {
+    size_t      label_len;
+    const char *file;
+    size_t      file_len;
+    const char *args;  // "" when it has none
+} np_conf_launch_t;
+// Returns 0 unless it has a label and a file below the shortcut's folder.
+int np_conf_launch(const char *v, np_conf_launch_t *out);
+
+// Keep in sync with np_feat_for_tool in compat_run.sh.
+int np_conf_for_tool(const np_conf_rec_t *list, int count, int r, const char *tool, const char *flavor);
 
 typedef struct {
     // A record that passed the grammar, its own schema, and the directory's rules (a
@@ -55,6 +70,7 @@ void np_conf_read_dir(const char *dir, const char *shown_dir, np_conf_kind kind,
 #define NP_CONF_REQUIRED      "missing-required"
 #define NP_CONF_BAD_VALUE     "bad-value"
 #define NP_CONF_LIMIT         "limit"
+#define NP_CONF_ROW_LONG      "row-too-long"
 #define NP_CONF_BAD_TYPE      "bad-type"
 #define NP_CONF_SLIDER_SHAPE  "slider-shape"
 #define NP_CONF_BAD_DEFAULT   "bad-default"
