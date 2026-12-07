@@ -364,12 +364,11 @@ struct StatusView: View {
                 )
                 .disabled(!status.isIdle)
                 StatusRow(
-                    title: String(localized: "Controller permission"),
-                    value: String(localized: "Clear Steam's controller permission so macOS asks for it again."),
+                    title: String(localized: "Reset Steam's macOS Privacy & Security permissions (Needed for Steam Input/Remote Play)"),
                     action: StatusAction(
                         label: String(localized: "Reset"),
                         isEnabled: status.isIdle
-                    ) { Task { await status.resetControllerPermission() } }
+                    ) { Task { await status.resetSteamPermissions() } }
                 )
                 StatusRow(
                     title: String(localized: "Repair Steam"),
@@ -941,8 +940,8 @@ struct StatusView: View {
             }
         } else {
             Section("Proton-ish Components") {
-                if !payload.missing.isEmpty {
-                    let names = payload.missing.map(\.path).joined(separator: ", ")
+                if !payload.missing.isEmpty || !payload.missingHelpers.isEmpty {
+                    let names = (payload.missing.map(\.path) + payload.missingHelpers).joined(separator: ", ")
                     StatusRow(
                         title: String(localized: "Missing."),
                         value: names,
@@ -950,9 +949,6 @@ struct StatusView: View {
                         action: payload.missing.contains(where: { $0.origin.isFetchable })
                             ? fetchAction() : nil
                     )
-                }
-                if !payload.overlayShimPresent {
-                    StatusRow(title: String(localized: "Overlay shim"), value: String(localized: "Missing."), tone: .bad)
                 }
                 if payload.signatureDatabase == nil {
                     StatusRow(title: String(localized: "Signature database"), value: String(localized: "Missing."), tone: .bad)

@@ -24,6 +24,7 @@ enum SupportPaths {
     static var runners: URL { support.appending(path: "runners") }
     static var backups: URL { support.appending(path: "backups") }
     static var plugins: URL { support.appending(path: "plugins") }
+    static var variants: URL { support.appending(path: "variants") }
     static var launchers: URL { support.appending(path: "launchers") }
 
     static var signatures: URL {
@@ -32,10 +33,12 @@ enum SupportPaths {
 
     static var fonts: URL { support.appending(path: "fonts") }
     static var overlayShim: URL { support.appending(path: "overlay-shim.dylib") }
+    static var pluginHost: URL { support.appending(path: "plugin-host.dylib") }
     static var iconmaker: URL { support.appending(path: "iconmaker") }
     static var appinfo: URL { support.appending(path: "appinfo") }
     static var highballEnv: URL { support.appending(path: "highball-env") }
     static var highballDB: URL { support.appending(path: "highball-db.json") }
+    static var ownlaunch: URL { support.appending(path: "ownlaunch") }
 
     static var packageDownloads: URL {
         home.appending(path: "Library/Caches/\(supportDirName)/valve-packages")
@@ -126,11 +129,17 @@ enum SupportPaths {
 
         static var compatTools: URL { userData.appending(path: "compatibilitytools.d") }
 
+        // Not protonish*, or remove_unlisted_tools would delete it.
+        static let nativeToolName = "np-native"
+
         static func notprotonTools(in directory: URL = compatTools) -> [URL] {
             let entries = (try? FileManager.default.contentsOfDirectory(
                 at: directory, includingPropertiesForKeys: nil
             )) ?? []
-            return entries.filter { $0.lastPathComponent.hasPrefix("protonish") }
+            return entries.filter {
+                $0.lastPathComponent.hasPrefix("protonish")
+                    || $0.lastPathComponent == nativeToolName
+            }
         }
 
         static var libraryFoldersVDF: URL { userData.appending(path: "steamapps/libraryfolders.vdf") }

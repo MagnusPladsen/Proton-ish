@@ -18,10 +18,16 @@ static const np_conf_spec_t kPlugin[] = {
     { "section", 1, 0 },   { "on", 1, 0 },          { "off", 1, 0 },
     { "depends", 1, 0 },   { "requires", 4, 0 },    { "inject", 1, 0 },
     { "env", 16, 0 },      { "overrides", 1, 0 },   { "stage", 1, 0 },
-    { "tools", 8, 0 },     { "type", 1, 0 },        { "choice", 16, 0 },
+    { "compatible_with", 8, 0 }, { "tools", 8, 0 }, { "type", 1, 0 },
+    { "choice", 16, 0 },
     { "min", 1, 0 },
     { "max", 1, 0 },       { "step", 1, 0 },        { "default", 1, 0 },
     { "suffix", 1, 0 },    { "hide_crossover", 1, 0 }, { "apps", 16, 0 },
+    { "patch", 16, 0 },    { "variants", 8, 0 },    { "group", 1, 0 },
+    { "improves", 16, 0 },  { "needed_for", 16, 0 }, { "launcher", 1, 0 },
+    { "launch", 16, 0 },     { "present", 16, 0 },
+    { "prelaunch", 1, 0 },   { "postexit", 1, 0 },    { "name", 1, 0 },
+    { "graphics_backends", 1, 0 }, { "processes", 8, 0 },
     { NULL, 0, 0 }
 };
 
@@ -29,7 +35,7 @@ static const np_conf_spec_t kPlugin[] = {
 // its group says its name once.
 static const np_conf_spec_t kVariant[] = {
     { "label", 1, 0 }, { "variant", 1, 0 }, { "src", 1, 1 }, { "dst", 1, 1 },
-    { "build", 8, 0 }, { "remove", 32, 0 }, { NULL, 0, 0 }
+    { "build", 8, 0 }, { "remove", 32, 0 }, { "apps", 16, 0 }, { NULL, 0, 0 }
 };
 
 static int conf_space(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
@@ -73,6 +79,35 @@ int np_conf_count(const np_conf_rec_t *rec, const char *name) {
     while (np_conf_next(rec, &it, &n, &v))
         if (strcmp(n, name) == 0) count++;
     return count;
+}
+
+static int conf_tool_match(const char *pat, const char *name) {
+    size_t n = strlen(pat);
+    if (!name || !*name) return 0;
+    if (n && pat[n - 1] == '*') return strncmp(name, pat, n - 1) == 0;
+    return strcmp(name, pat) == 0;
+}
+
+int np_conf_for_tool(const np_conf_rec_t *list, int count, int r, const char *tool, const char *flavor) {
+    for (int depth = 0; r >= 0 && r < count && depth <= 32; depth++) {
+        const char *n, *v, *dep;
+        int named = 0;
+        for (int it = 0; np_conf_next(&list[r], &it, &n, &v);) {
+            if (strcmp(n, "compatible_with") != 0 && strcmp(n, "tools") != 0) continue;
+            named = 1;
+            if (conf_tool_match(v, tool) || conf_tool_match(v, flavor)) return 1;
+        }
+        if (named) return 0;
+        if (!(dep = np_conf_get(&list[r], "depends"))) break;
+        int next = -1;
+        for (int i = 0; i < count && next < 0; i++)
+            if (strcmp(list[i].id, dep) == 0) next = i;
+        r = next;
+    }
+    static const char *const fallback[] = { "rosetta", "fex" };
+    for (int i = 0; i < 2; i++)
+        if (conf_tool_match(fallback[i], tool) || conf_tool_match(fallback[i], flavor)) return 1;
+    return 0;
 }
 
 static int conf_id_ok(np_conf_kind kind, const char *id) {
@@ -140,13 +175,11 @@ static int conf_choice_has(const np_conf_rec_t *rec, const char *want) {
     return 0;
 }
 
-// A tool name, or one ending in a single "*". Narrow on purpose: the panel matches with
-// startsWith and compat_run.sh with a case pattern, and this is where they still agree.
 static int conf_tool_ok(const char *v) {
     size_t n = strlen(v);
     if (!n) return 0;
     if (v[n - 1] == '*') n--;
-    if (!n) return 0;
+    if (!n) return strcmp(v, "*") == 0;
     for (size_t i = 0; i < n; i++)
         if (!((v[i] >= 'A' && v[i] <= 'Z') || (v[i] >= 'a' && v[i] <= 'z') ||
               (v[i] >= '0' && v[i] <= '9') || v[i] == '.' || v[i] == '_' || v[i] == '-'))
@@ -162,6 +195,121 @@ static int conf_app_ok(const char *v) {
     return strtoull(v, NULL, 10) <= 4294967295ULL;
 }
 
+static size_t conf_for_app(const char *v) {
+    const char *sp = strchr(v, ' ');
+    return sp ? (size_t)(sp - v) : strlen(v);
+}
+
+// "<appid>" or "<appid> <what it fixes in that game>"
+static int conf_for_ok(const char *v) {
+    char app[16];
+    size_t n = conf_for_app(v);
+    if (!n || n >= sizeof(app)) return 0;
+    memcpy(app, v, n);
+    app[n] = 0;
+    if (!conf_app_ok(app)) return 0;
+    const char *t = v + n;
+    while (*t == ' ') t++;
+    if (strlen(t) > 200) return 0;
+    for (; *t; t++)
+        if ((unsigned char)*t < 0x20 || *t == 0x7f) return 0;
+    return 1;
+}
+
+static int conf_has_app(const np_conf_rec_t *rec, const char *field, const char *want) {
+    const char *n, *v;
+    int it = 0;
+    size_t len = conf_for_app(want);
+    while (np_conf_next(rec, &it, &n, &v))
+        if (strcmp(n, field) == 0 && conf_for_app(v) == len && strncmp(v, want, len) == 0) return 1;
+    return 0;
+}
+
+static int conf_name_ok(const char *v) {
+    size_t n = strlen(v);
+    if (!n || n > 64) return 0;
+    for (size_t i = 0; i < n; i++)
+        if ((unsigned char)v[i] < 0x20 || v[i] == 0x7f) return 0;
+    return 1;
+}
+
+static int conf_process_ok(const char *v) {
+    size_t n = strlen(v);
+    if (!n || n > 64) return 0;
+    for (size_t i = 0; i < n; i++)
+        if ((unsigned char)v[i] < 0x20 || v[i] == 0x7f || strchr("/\\,|:", v[i])) return 0;
+    return 1;
+}
+
+// The values CX_GRAPHICS_BACKEND takes, space separated, each once.
+static int conf_backends_ok(const char *v) {
+    static const char *const known[] = { "auto", "d3dmetal", "dxmt", "dxvk", "wined3d" };
+    unsigned seen = 0;
+    while (*v) {
+        size_t len = strcspn(v, " "), k;
+        if (len) {
+            for (k = 0; k < sizeof known / sizeof *known; k++)
+                if (strlen(known[k]) == len && strncmp(v, known[k], len) == 0) break;
+            if (k == sizeof known / sizeof *known || (seen & (1u << k))) return 0;
+            seen |= 1u << k;
+        }
+        v += len;
+        while (*v == ' ') v++;
+    }
+    return seen != 0;
+}
+
+static int conf_group_ok(const char *v) {
+    size_t n = strlen(v), level = 0;
+    if (!n || n > 64) return 0;
+    for (size_t i = 0; i <= n; i++) {
+        if (i == n || v[i] == '/') {
+            if (!level) return 0;
+            level = 0;
+        } else if ((unsigned char)v[i] < 0x20 || v[i] == 0x7f) {
+            return 0;
+        } else if (v[i] != ' ') {
+            level++;
+        }
+    }
+    return 1;
+}
+
+int np_conf_home_path(char *out, size_t size, const char *home, const char *rel) {
+    if (!rel || !*rel) return 0;
+    if (*rel == '/') return snprintf(out, size, "%s", rel) < (int)size;
+    if (strncmp(rel, "~/", 2) == 0) rel += 2;
+    else if (strncmp(rel, "$HOME/", 6) == 0) rel += 6;
+    return snprintf(out, size, "%s/%s", home, rel) < (int)size;
+}
+
+int np_conf_launch(const char *v, np_conf_launch_t *out) {
+    const char *eq = strchr(v, '=');
+    if (!eq) return 0;
+    const char *end = eq;
+    while (end > v && conf_space(end[-1])) end--;
+    out->label_len = (size_t)(end - v);
+
+    const char *f = eq + 1;
+    while (conf_space(*f)) f++;
+    eq = strchr(f, '=');
+    end = eq ? eq : f + strlen(f);
+    out->args = eq ? eq + 1 : end;
+    while (conf_space(*out->args)) out->args++;
+    while (end > f && conf_space(end[-1])) end--;
+    out->file = f;
+    out->file_len = (size_t)(end - f);
+    return out->label_len && out->file_len && *f != '/' && !memmem(f, out->file_len, "..", 2);
+}
+
+static int conf_present_ok(const char *v) {
+    size_t n = strlen(v);
+    if (!n || n > 255 || *v == '/' || strstr(v, "..")) return 0;
+    for (size_t i = 0; i < n; i++)
+        if ((unsigned char)v[i] < 0x20 || v[i] == 0x7f) return 0;
+    return 1;
+}
+
 static int conf_env_ok(const char *v) {
     const char *eq = strchr(v, '=');
     if (!eq || eq == v) return 0;
@@ -169,6 +317,56 @@ static int conf_env_ok(const char *v) {
     for (const char *p = v; p < eq; p++)
         if (!((*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '_')) return 0;
     return 1;
+}
+
+static int conf_hex(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+// Same rules as parse_patch in plugin_host.c and patchok in compat_run.sh
+static int conf_patch_ok(const char *v) {
+    const char *colon = strchr(v, ':'), *p = v;
+    size_t mod = 0;
+    if (!colon) return 0;
+    while (p < colon && *p == ' ') p++;
+    for (; p < colon && *p != ' ' && *p != '/'; p++, mod++)
+        if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') ||
+              *p == '_' || *p == '.' || *p == '+' || *p == '-')) return 0;
+    if (*p == '/') {
+        const char *a = ++p;
+        while (p < colon && *p != ' ') p++;
+        size_t n = (size_t)(p - a);
+        if (!((n == 6 && !memcmp(a, "x86_64", 6)) || (n == 5 && !memcmp(a, "arm64", 5)) ||
+              (n == 4 && !memcmp(a, "i386", 4)))) return 0;
+    }
+    while (p < colon && *p == ' ') p++;
+    if (!mod || mod > 63 || p != colon) return 0;
+    int forms = 0;
+    for (p = colon + 1;;) {
+        int bytes = 0, fixed = 0, writes = 0;
+        for (;;) {
+            while (*p == ' ') p++;
+            if (!*p || *p == '|') break;
+            if (p[0] == '?' && p[1] == '?') {
+                p += 2;
+            } else if (conf_hex(p[0]) && conf_hex(p[1])) {
+                fixed++;
+                p += 2;
+                if (*p == '=') {
+                    if (!conf_hex(p[1]) || !conf_hex(p[2])) return 0;
+                    writes++;
+                    p += 3;
+                }
+            } else {
+                return 0;
+            }
+            if (*p && *p != ' ' && *p != '|') return 0;
+            bytes++;
+        }
+        if (++forms > 4 || bytes > 128 || !writes || fixed < 4) return 0;
+        if (!*p) return 1;
+        p++;
+    }
 }
 
 // dst may be the CrossOver folder itself, a remove has to name something under it.
@@ -217,6 +415,10 @@ static const char *conf_schema(const np_conf_rec_t *rec, np_conf_kind kind,
                 *detail = "build";
                 return NP_CONF_BAD_VALUE;
             }
+            if (strcmp(n, "apps") == 0 && !conf_app_ok(v)) {
+                *detail = "apps";
+                return NP_CONF_BAD_VALUE;
+            }
         }
         return NULL;
     }
@@ -230,23 +432,73 @@ static const char *conf_schema(const np_conf_rec_t *rec, np_conf_kind kind,
             *detail = "choice";
             return NP_CONF_BAD_VALUE;
         }
-        if (strcmp(n, "tools") == 0 && !conf_tool_ok(v)) {
-            *detail = "tools";
+        if ((strcmp(n, "compatible_with") == 0 || strcmp(n, "tools") == 0) && !conf_tool_ok(v)) {
+            *detail = n[0] == 't' ? "tools" : "compatible_with";
             return NP_CONF_BAD_VALUE;
         }
         if (strcmp(n, "apps") == 0 && !conf_app_ok(v)) {
             *detail = "apps";
             return NP_CONF_BAD_VALUE;
         }
+        if (strcmp(n, "improves") == 0 && (!conf_for_ok(v) || np_conf_get(rec, "type"))) {
+            *detail = "improves";
+            return NP_CONF_BAD_VALUE;
+        }
+        if (strcmp(n, "needed_for") == 0 && (!conf_for_ok(v) || np_conf_get(rec, "type"))) {
+            *detail = "needed_for";
+            return NP_CONF_BAD_VALUE;
+        }
+        if (strcmp(n, "present") == 0 && !conf_present_ok(v)) {
+            *detail = "present";
+            return NP_CONF_BAD_VALUE;
+        }
+        if (strcmp(n, "launch") == 0 && !np_conf_launch(v, &(np_conf_launch_t){0})) {
+            *detail = "launch";
+            return NP_CONF_BAD_VALUE;
+        }
         if (strcmp(n, "hide_crossover") == 0 && strcmp(v, "1") != 0) {
             *detail = "hide_crossover";
             return NP_CONF_BAD_VALUE;
         }
+        if (strcmp(n, "patch") == 0 && !conf_patch_ok(v)) {
+            *detail = "patch";
+            return NP_CONF_BAD_VALUE;
+        }
+        if (strcmp(n, "variants") == 0 && !conf_id_ok(NP_CONF_VARIANT, v)) {
+            *detail = "variants";
+            return NP_CONF_BAD_VALUE;
+        }
+        if (strcmp(n, "group") == 0 && !conf_group_ok(v)) {
+            *detail = "group";
+            return NP_CONF_BAD_VALUE;
+        }
+        if (strcmp(n, "name") == 0 && !conf_name_ok(v)) {
+            *detail = "name";
+            return NP_CONF_BAD_VALUE;
+        }
+        if (strcmp(n, "processes") == 0 && !conf_process_ok(v)) {
+            *detail = "processes";
+            return NP_CONF_BAD_VALUE;
+        }
+        if (strcmp(n, "graphics_backends") == 0 && !conf_backends_ok(v)) {
+            *detail = "graphics_backends";
+            return NP_CONF_BAD_VALUE;
+        }
     }
-    if (np_conf_get(rec, "hide_crossover") && !np_conf_get(rec, "tools")) {
-        *detail = "tools";
+    // Checked last ala compat_run.sh
+    for (it = 0; np_conf_next(rec, &it, &n, &v);) {
+        if (strcmp(n, "needed_for") == 0 && conf_has_app(rec, "improves", v)) {
+            *detail = "needed_for";
+            return NP_CONF_BAD_VALUE;
+        }
+    }
+    if (np_conf_get(rec, "hide_crossover") && !np_conf_get(rec, "compatible_with")
+        && !np_conf_get(rec, "tools")) {
+        *detail = "compatible_with";
         return NP_CONF_REQUIRED;
     }
+    // plugin-host's names are 64 bytes
+    if (np_conf_get(rec, "patch") && strlen(rec->id) >= 64) return NP_CONF_BAD_ID;
     // A parent is looked up by id at launch, so it has to be one.
     v = np_conf_get(rec, "depends");
     if (v && !conf_id_ok(NP_CONF_PLUGIN, v)) {
@@ -405,7 +657,7 @@ static void conf_read_file(const char *path, const char *shown, np_conf_kind kin
             continue;
         }
         if (rec.kvlen + (int)strlen(spec->name) + (int)strlen(v) + 2 > (int)sizeof(rec.kv)) {
-            code = NP_CONF_LIMIT;
+            code = NP_CONF_ROW_LONG;
             detail = spec->name;
             continue;
         }

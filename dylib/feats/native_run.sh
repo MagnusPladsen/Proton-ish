@@ -1,0 +1,176 @@
+#!/bin/sh
+# Native tool: adds the plugin dylibs to Steam's overlay insert and runs the game.
+np_log="$HOME/Library/Application Support/protonish/protonish-native.log"
+# Keeps a redirect error out of Steam's log when the support folder is missing.
+[ -d "${np_log%/*}" ] || np_log=/dev/null
+
+np_say() {
+  echo "$*" >> "$np_log" 2>&1 || true
+}
+
+# Same check as np_macho_has_arch in compat_run.sh.
+np_macho_has_arch() {
+  case "$2" in
+    (x86_64) np_mh_le=07000001 np_mh_be=01000007 ;;
+    (*) np_mh_le=0c000001 np_mh_be=0100000c ;;
+  esac
+  np_mh=$(od -An -v -tx1 -N8 "$1" 2>/dev/null | tr -d ' \n')
+  case "$np_mh" in
+    (cffaedfe"$np_mh_le") return 0 ;;
+    (cafebabe*) np_mh_size=20 ;;
+    (cafebabf*) np_mh_size=32 ;;
+    (*) return 1 ;;
+  esac
+  np_mh_n=$((0x${np_mh#cafebab?}))
+  [ "$np_mh_n" -le 16 ] || np_mh_n=16
+  np_mh_i=0
+  while [ "$np_mh_i" -lt "$np_mh_n" ]; do
+    [ "$(od -An -v -tx1 -j $((8 + np_mh_i * np_mh_size)) -N4 "$1" 2>/dev/null | tr -d ' \n')" \
+      != "$np_mh_be" ] || return 0
+    np_mh_i=$((np_mh_i + 1))
+  done
+  return 1
+}
+
+[ "${1-}" != getcompatpath ] || { printf '%s\n' "${2-}"; exit 0; }
+
+np_say "=== $(date): native launch of ${STEAM_COMPAT_APP_ID:-unknown} ==="
+
+# Steam passes the manifest's verb before the game's command.
+case ${1-} in
+  run|waitforexitandrun) shift ;;
+esac
+
+# Steam's Stop can't kill a game started through open.
+np_open=""
+case ${1-} in
+  *.app | *.app/)
+    if [ -d "$1" ]; then
+      np_app=${1%/}
+      np_exe=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$np_app/Contents/Info.plist" 2>/dev/null) || np_exe=""
+      np_id=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$np_app/Contents/Info.plist" 2>/dev/null) || np_id=""
+      shift
+      # macOS kills Apple's own apps unless launchd starts them.
+      case "$np_app" in (/System/*) np_exe="" ;; esac
+      if [ -n "$np_exe" ] && [ -x "$np_app/Contents/MacOS/$np_exe" ]; then
+        set -- "$np_app/Contents/MacOS/$np_exe" "$@"
+      else
+        np_open=$np_app
+      fi
+    fi
+    ;;
+esac
+
+# Steam spawns this script x86_64 first, so uname -m says x86_64 here even on Apple silicon.
+np_native=x86_64
+[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ] || np_native=arm64
+
+# Steam opens an app through LaunchServices and spawns a bare binary x86_64 first; same order here.
+np_order="x86_64 arm64"
+if [ -n "${np_app-}" ] && [ -z "$np_open" ]; then
+  np_plist="$np_app/Contents/Info.plist"
+  np_order=""
+  np_i=0
+  while np_a=$(/usr/libexec/PlistBuddy -c "Print :LSArchitecturePriority:$np_i" "$np_plist" 2>/dev/null); do
+    np_order="$np_order $np_a"
+    np_i=$((np_i + 1))
+  done
+  np_order="$np_order $np_native x86_64"
+  # Open using Rosetta in Finder's Get Info.
+  if [ -n "$np_id" ] && [ "$np_native" = arm64 ]; then
+    np_pick=$(/usr/libexec/PlistBuddy -c "Print :Architectures(arm64):$np_id:1" \
+      "$HOME/Library/Preferences/com.apple.LaunchServices/com.apple.LaunchServices.plist" 2>/dev/null) || np_pick=""
+    [ -z "$np_pick" ] || np_order="$np_pick $np_order"
+  fi
+fi
+
+# Scripts don't have an arch to check.
+np_arch=""
+if [ -z "$np_open" ] && [ -f "${1-}" ]; then
+  for np_a in $np_order; do
+    [ "$np_a" = x86_64 ] || [ "$np_a" = "$np_native" ] || continue
+    if np_macho_has_arch "$1" "$np_a"; then np_arch=$np_a; break; fi
+  done
+fi
+
+# np-conf-reader
+
+np_conf_feat_table=$(np_conf_normalise "$HOME/Library/Application Support/protonish/plugins" "" plugin 2>/dev/null) ||
+  np_conf_feat_table=""
+np_owned=$(
+  np_conf_ids "$np_conf_feat_table" | while IFS= read -r np_id; do
+    [ "$(np_conf_value "$np_conf_feat_table" "$np_id" inject)" = 1 ] || continue
+    np_conf_values "$np_conf_feat_table" "$np_id" requires | while IFS= read -r np_req; do
+      np_home_path "$np_req"
+      echo
+    done
+  done
+)
+
+# dyld kills the game over an inserted library it can't load, so those are left out.
+np_plugins=""
+np_rest=${NOTPROTON_PLUGIN_LIBS-}
+while [ -n "$np_rest" ]; do
+  np_lib=${np_rest%%:*}
+  case "$np_rest" in (*:*) np_rest=${np_rest#*:} ;; (*) np_rest="" ;; esac
+  [ -n "$np_lib" ] || continue
+  if ! printf '%s\n' "$np_owned" | grep -qxF -- "$np_lib"; then
+    np_say "skipped $np_lib, no installed plugin injects it"
+  elif [ ! -f "$np_lib" ]; then
+    np_say "skipped $np_lib, it is not there"
+  elif [ -n "$np_arch" ] && ! np_macho_has_arch "$np_lib" "$np_arch"; then
+    np_say "skipped $np_lib, it has no $np_arch code"
+  else
+    np_plugins="${np_plugins:+$np_plugins:}$np_lib"
+  fi
+done
+
+np_inserts=${STEAM_DYLD_INSERT_LIBRARIES-}
+[ -z "$np_plugins" ] || np_inserts="${np_inserts:+$np_inserts:}$np_plugins"
+np_say "overlay: ${STEAM_DYLD_INSERT_LIBRARIES:-none}"
+np_say "plugins: ${np_plugins:-none}"
+
+# dyld drops DYLD_INSERT_LIBRARIES for a hardened game that doesn't allow it.
+if [ -n "$np_arch" ] && [ -n "$np_inserts" ]; then
+  np_cs=$(codesign -dv --entitlements - --xml "$1" 2>&1) || np_cs=""
+  if printf '%s\n' "$np_cs" | grep -q '^CodeDirectory.*flags=.*runtime' \
+    && ! printf '%s' "$np_cs" | grep -q 'allow-dyld-environment-variables'; then
+    np_say "hardened runtime without allow-dyld-environment-variables, so the overlay and plugins won't load"
+  fi
+fi
+
+# Valve launch scripts restore DYLD_INSERT_LIBRARIES from STEAM_DYLD_INSERT_LIBRARIES after bash scrubs it.
+if [ -n "$np_inserts" ]; then
+  export DYLD_INSERT_LIBRARIES="$np_inserts"
+  export STEAM_DYLD_INSERT_LIBRARIES="$np_inserts"
+fi
+
+# A bundle with no executable to find still goes through open, which only passes DYLD_* given with --env.
+if [ -n "$np_open" ]; then
+  if [ -n "$np_inserts" ]; then
+    set -- -n -W --env "DYLD_INSERT_LIBRARIES=$np_inserts" -a "$np_open" --args "$@"
+  else
+    set -- -n -W -a "$np_open" --args "$@"
+  fi
+  unset np_log np_inserts np_open
+  exec open "$@"
+fi
+
+[ -z "$np_arch" ] || np_say "arch: $np_arch"
+unset np_log np_open
+# exec from a Rosetta shell keeps x86_64. arch is SIP-protected, so DYLD_* has to go in with -e.
+if [ -n "$np_arch" ]; then
+  if [ -n "$np_inserts" ]; then
+    set -- -e "DYLD_INSERT_LIBRARIES=$np_inserts" "$@"
+  fi
+  set -- "$(command -v arch || echo /usr/bin/arch)" -"$np_arch" "$@"
+fi
+np_ownlaunch="$HOME/Library/Application Support/protonish/ownlaunch"
+if [ -x "$np_ownlaunch" ] && [ "${1#/}" != "$1" ]; then
+  # Hardening doesn't solve the issue if SIP is disabled.
+  [ -z "$np_inserts" ] || [ -n "$np_arch" ] || set -- "DYLD_INSERT_LIBRARIES=$np_inserts" "$@"
+  unset np_inserts DYLD_INSERT_LIBRARIES
+  exec "$np_ownlaunch" "$@"
+fi
+unset np_inserts np_ownlaunch
+exec "$@"

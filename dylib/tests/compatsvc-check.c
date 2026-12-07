@@ -112,15 +112,15 @@ int np_webui_parse_into(uintptr_t message, const void *bytes, uint32_t len) {
 
 uintptr_t np_webui_registry(void) { return 1; }
 
-static const char *routes_seen[16];
-static uintptr_t   route_requests[16];
-static int       (*route_handlers[16])(uintptr_t, uintptr_t);
+static const char *routes_seen[24];
+static uintptr_t   route_requests[24];
+static int       (*route_handlers[24])(uintptr_t, uintptr_t);
 static int         route_count;
 
 int np_webui_register_route(const char *name, uintptr_t req, uintptr_t resp,
                             int (*handler)(uintptr_t, uintptr_t)) {
     (void)resp;
-    if (route_count < 16) {
+    if (route_count < 24) {
         routes_seen[route_count] = name;
         route_handlers[route_count] = handler;
         route_requests[route_count++] = req;
@@ -210,6 +210,21 @@ int np_log_first_hit(const void *anchor, unsigned long tag) {
 }
 
 static const char *stub_live_json;
+char *np_pluginlaunch_json(uint32_t appid) {
+    (void)appid;
+    return strdup("[]");
+}
+
+char *np_pluginlaunch_present_json(uint32_t appid) {
+    (void)appid;
+    return strdup("[]");
+}
+
+int np_pluginlaunch_pick(uint32_t appid, const char *args) {
+    (void)appid; (void)args;
+    return 1;
+}
+
 static size_t live_tool_count;
 static const char *live_tool, *live_build, *live_arch;
 size_t np_compat_tool_builds(const char **names, const char **builds, const char **archs,
@@ -1092,6 +1107,135 @@ static void show_all_cases(void) {
     snprintf(g_support, sizeof g_support, "/nonexistent");
 }
 
+static void fix_notice_cases(void) {
+    char dir[] = "out/compatsvc-notices.XXXXXX";
+    if (!mkdtemp(dir)) { check(0, "a scratch support folder exists"); return; }
+    snprintf(g_support, sizeof g_support, "%s", dir);
+    char alerts[512], marks[512], dismissed[512];
+    snprintf(alerts, sizeof alerts, "%s/%s", dir, NP_HIDE_FIX_ALERTS_FILE);
+    snprintf(marks, sizeof marks, "%s/%s", dir, NP_HIDE_FIX_MARKS_FILE);
+    snprintf(dismissed, sizeof dismissed, "%s/%s", dir, NP_DISMISSED_MARKS_FILE);
+
+    route_count = 0;
+    g_routes = NP_COMPATSVC_UNTRIED;
+    stub_absent_type = NULL;
+    np_compatsvc_register(NULL, 0, 0, 0);
+    int (*set)(uintptr_t, uintptr_t) = NULL, (*mark)(uintptr_t, uintptr_t) = NULL;
+    for (int i = 0; i < route_count; i++) {
+        if (strcmp(routes_seen[i], ROUTE_SET_FIX_NOTICES) == 0) set = route_handlers[i];
+        if (strcmp(routes_seen[i], ROUTE_DISMISS_MARK) == 0) mark = route_handlers[i];
+    }
+    check(set != NULL && mark != NULL, "notices: registered");
+    if (!set || !mark) return;
+
+    uint8_t req[64] = {0};
+    *(uint32_t *)(req + REQ_HAS_BITS_OFF) = SPECIFY_HAS_APPID;
+    *(uint32_t *)(req + SPECIFY_APPID_OFF) = 3;
+    check(set((uintptr_t)req, 0) == RESULT_OK && access(alerts, F_OK) == 0 && access(marks, F_OK) == 0,
+          "notices: both off");
+    *(uint32_t *)(req + SPECIFY_APPID_OFF) = 2;
+    check(set((uintptr_t)req, 0) == RESULT_OK && access(alerts, F_OK) != 0 && access(marks, F_OK) == 0,
+          "notices: alerts back on, marks still off");
+    *(uint32_t *)(req + SPECIFY_APPID_OFF) = 4;
+    check(set((uintptr_t)req, 0) == RESULT_FAIL && access(marks, F_OK) == 0, "notices: refuses an unknown bit");
+    *(uint32_t *)(req + SPECIFY_APPID_OFF) = 0;
+    check(set((uintptr_t)req, 0) == RESULT_OK && access(alerts, F_OK) != 0 && access(marks, F_OK) != 0,
+          "notices: both on");
+
+    static char key[] = "NOTPROTON_ONE";
+    static uint8_t str[24];
+    *(const char **)str = key;
+    str[23] = (uint8_t)0xFF;
+    *(uint32_t *)(req + SPECIFY_APPID_OFF) = 631510;
+    *(uintptr_t *)(req + SPECIFY_TOOL_NAME_OFF) = (uintptr_t)str;
+    check(mark((uintptr_t)req, 0) == RESULT_OK, "mark: saves");
+    char got[64] = "";
+    FILE *f = fopen(dismissed, "r");
+    size_t len = f ? fread(got, 1, sizeof got - 1, f) : 0;
+    if (f) fclose(f);
+    check(len == 21 && strcmp(got, "631510\tNOTPROTON_ONE\n") == 0, "mark: its own file, one line");
+    unlink(dismissed);
+    rmdir(dir);
+    snprintf(g_support, sizeof g_support, "/nonexistent");
+}
+
+static void dismiss_cases(void) {
+    char dir[] = "out/compatsvc-dismiss.XXXXXX";
+    if (!mkdtemp(dir)) { check(0, "a scratch support folder exists"); return; }
+    snprintf(g_support, sizeof g_support, "%s", dir);
+    char file[512];
+    snprintf(file, sizeof file, "%s/%s", dir, NP_DISMISSED_FIXES_FILE);
+
+    route_count = 0;
+    g_routes = NP_COMPATSVC_UNTRIED;
+    stub_absent_type = NULL;
+    np_compatsvc_register(NULL, 0, 0, 0);
+    int (*h)(uintptr_t, uintptr_t) = NULL;
+    for (int i = 0; i < route_count; i++)
+        if (strcmp(routes_seen[i], ROUTE_DISMISS_FIXES) == 0) h = route_handlers[i];
+    check(h != NULL, "dismiss: registered");
+    if (!h) return;
+
+    static char keys[] = "NOTPROTON_ONE\nNOTPROTON_TWO";
+    static uint8_t str[24];
+    *(const char **)str = keys;
+    str[23] = (uint8_t)0xFF;
+    uint8_t req[64] = {0};
+    *(uint32_t *)(req + REQ_HAS_BITS_OFF) = SPECIFY_HAS_APPID;
+    *(uint32_t *)(req + SPECIFY_APPID_OFF) = 631510;
+    *(uintptr_t *)(req + SPECIFY_TOOL_NAME_OFF) = (uintptr_t)str;
+    check(h((uintptr_t)req, 0) == RESULT_OK, "dismiss: saves");
+    char got[128] = "";
+    FILE *f = fopen(file, "r");
+    size_t len = f ? fread(got, 1, sizeof got - 1, f) : 0;
+    if (f) fclose(f);
+    check(len == 42 && strcmp(got, "631510\tNOTPROTON_ONE\n631510\tNOTPROTON_TWO\n") == 0,
+          "dismiss: one line per fix, under its game");
+
+    check(h((uintptr_t)req, 0) == RESULT_OK, "dismiss: saving the same fixes again is fine");
+    static char again[] = "NOTPROTON_TWO\nNOTPROTON_THREE\nNOTPROTON_THREE";
+    *(const char **)str = again;
+    check(h((uintptr_t)req, 0) == RESULT_OK, "dismiss: saves a mix of old and new");
+    char all[256] = "";
+    f = fopen(file, "r");
+    len = f ? fread(all, 1, sizeof all - 1, f) : 0;
+    if (f) fclose(f);
+    check(strcmp(all, "631510\tNOTPROTON_ONE\n631510\tNOTPROTON_TWO\n631510\tNOTPROTON_THREE\n") == 0,
+          "dismiss: a fix already saved isn't saved again");
+    truncate(file, 0);
+    f = fopen(file, "w");
+    if (f) { fputs("631510\tNOTPROTON_ONE\n631510\tNOTPROTON_TWO\n", f); fclose(f); }
+    *(const char **)str = keys;
+    char big[512];
+    snprintf(big, sizeof big, "%s/%s", dir, NP_DISMISSED_MARKS_FILE);
+    f = fopen(big, "w");
+    for (int i = 0; f && i < NP_DISMISSED_MAX / 20; i++) fputs("1\tNOTPROTON_FILLER_X\n", f);
+    if (f) fclose(f);
+    int (*m)(uintptr_t, uintptr_t) = NULL;
+    for (int i = 0; i < route_count; i++)
+        if (strcmp(routes_seen[i], ROUTE_DISMISS_MARK) == 0) m = route_handlers[i];
+    struct stat before, after;
+    stat(big, &before);
+    check(m && m((uintptr_t)req, 0) == RESULT_FAIL, "dismiss: a full file is refused");
+    stat(big, &after);
+    check(before.st_size == after.st_size, "dismiss: and isn't grown past what the panel reads");
+    unlink(big);
+
+    static char bad[] = "NOTPROTON_ONE\n../evil";
+    *(const char **)str = bad;
+    check(h((uintptr_t)req, 0) == RESULT_FAIL, "dismiss: refuses a key that is not a plugin's");
+    *(const char **)str = keys;
+    *(uint32_t *)(req + REQ_HAS_BITS_OFF) = 0;
+    check(h((uintptr_t)req, 0) == RESULT_FAIL, "dismiss: refuses without a game");
+    f = fopen(file, "r");
+    len = f ? fread(got, 1, sizeof got - 1, f) : 0;
+    if (f) fclose(f);
+    check(len == 42, "dismiss: a refused request writes nothing");
+    unlink(file);
+    rmdir(dir);
+    snprintf(g_support, sizeof g_support, "/nonexistent");
+}
+
 static void get_plugins_cases(void) {
     route_count = 0;
     g_routes = NP_COMPATSVC_UNTRIED;
@@ -1139,6 +1283,8 @@ int main(void) {
     string_field_cases();
     rebuild_route_cases();
     show_all_cases();
+    dismiss_cases();
+    fix_notice_cases();
     get_plugins_cases();
 
     if (failures) {

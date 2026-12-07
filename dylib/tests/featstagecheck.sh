@@ -9,9 +9,10 @@ conf=$(awk '/^np_conf_normalise\(\) \(/ { f = 1 }
             f { print }
             /^np_conf_log\(\) \{/ { g = 1 }
             g && /^}$/ { exit }' "$SRC")
-block=$(sed -n '/^np_env_reserved() {/,/^}$/p; /^np_feat_dir=/,/^NP_FEAT_LIST$/p' "$SRC")
+block=$(sed -n '/^shortcut_game_id() {/,/^}$/p; /^np_feat_dir=/,/^np_feat_list=/p; /^np_env_reserved() {/,/^}$/p
+                /^stage_step="plugins"$/,/^game_cwd=/p' "$SRC")
 case "$conf$block" in
-  *np_conf_normalise*np_env_reserved*np_feat_stage*np_feat_over*) ;;
+  *np_conf_normalise*np_env_reserved*np_feat_stage*np_feat_over*np_plugin_host*) ;;
   *) echo "FAIL: the plugin loop was not found in $SRC"; exit 1 ;;
 esac
 
@@ -20,10 +21,18 @@ trap 'rm -rf "$work"' EXIT
 feats="$work/Library/Application Support/protonish/plugins"
 sys32="$work/pfx/drive_c/windows/system32"
 mkdir -p "$work/stage" "$sys32" "$feats" "$work/lib"
+fat_dylib() {
+  printf '\312\376\272\276\000\000\000\002' > "$1"
+  printf '\001\000\000\007\000\000\000\003\000\000\000\000\000\000\000\000\000\000\000\000' >> "$1"
+  printf '\001\000\000\014\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' >> "$1"
+}
 printf 'ours\n' > "$work/stage/d3d11.dll"
 printf 'ours\n' > "$work/stage/dxgi.dll"
-printf 'dylib\n' > "$work/lib/feat.dylib"
-printf '%s\n%s\n' "$conf" "$block" > "$work/block.sh"
+fat_dylib "$work/lib/feat.dylib"
+# shellcheck disable=SC2016 # expanded by the inner shell
+stub='np_variant_read() { case " ${NP_TEST_VARIANTS:-} " in (*" $1 "*) return 0 ;; esac; return 1; }
+np_variant_for_tool() { return 0; }'
+printf '%s\n%s\n%s\n' "$stub" "$conf" "$block" > "$work/block.sh"
 
 conf() {
   cat > "$feats/$1"
@@ -40,7 +49,8 @@ restore() {
 run() {
   # shellcheck disable=SC2016 # expanded by the inner shell
   env -i PATH="$PATH" HOME="$work" np_support="$work/Library/Application Support/protonish" \
-    log="$work/log" WINEPREFIX="$work/pfx" WINEDLLOVERRIDES="steamclient=n;lsteamclient=b" "$@" \
+    log="$work/log" WINEPREFIX="$work/pfx" WINEDLLOVERRIDES="steamclient=n;lsteamclient=b" \
+    wine_unix="$work/x86_64-unix" np_flavor=rosetta "$@" \
     sh -c 'set -e; . "$1/block.sh"; printf "%s\n%s\n%s" "$WINEDLLOVERRIDES" "$np_feat_dylibs" "$np_feat_envs"' \
     sh "$work"
 }
@@ -84,6 +94,143 @@ sed "s|^stage = .*|stage = $work/missing|" "$feats/50-test.conf" > "$work/x.conf
 mv -f "$work/x.conf" "$feats/50-test.conf"
 out=$(run NOTPROTON_TESTFEAT=1)
 ok "a missing stage directory still launches" "$(line "$out" 1)" "steamclient=n;lsteamclient=b;d3d11,dxgi=n"
+
+reset
+keep="$work/pfx/.notproton-staged"
+rm -rf "$keep"
+conf 50-test.conf <<EOF
+[NOTPROTON_TESTFEAT]
+label = Test
+on = 1
+stage = $work/stage
+EOF
+game="verb=waitforexitandrun"
+run NOTPROTON_TESTFEAT=1 "$game" > /dev/null
+ok "what a plugin replaces is kept" "$(cat "$keep/original/d3d11.dll")|$(ls "$keep/original")" "shipped|d3d11.dll"
+run NOTPROTON_TESTFEAT=0 verb=run > /dev/null
+ok "a helper run puts nothing back" "$(cat "$sys32/d3d11.dll")" "ours"
+: > "$work/log"
+run NOTPROTON_TESTFEAT=0 "$game" > /dev/null
+ok "switched off, the replaced DLL is back" "$(cat "$sys32/d3d11.dll")" "shipped"
+ok "and one the prefix never had is gone" "$([ -e "$sys32/dxgi.dll" ] || echo gone)" "gone"
+ok "nothing is left on record" "$(find "$keep" -type f | wc -l | tr -d ' ')" "0"
+ok "logged" "$(grep -c "d3d11.dll in system32 is put back\|dxgi.dll is removed from system32" "$work/log")" "2"
+
+run NOTPROTON_TESTFEAT=1 "$game" > /dev/null
+printf 'clobbered\n' > "$sys32/dxgi.dll"
+rm -f "$feats/50-test.conf"
+run "$game" > /dev/null
+ok "a deleted plugin's DLL is put back too" "$(cat "$sys32/d3d11.dll")" "shipped"
+ok "a DLL something else wrote since is left alone" "$(cat "$sys32/dxgi.dll")" "clobbered"
+
+restore
+conf 50-test.conf <<EOF
+[NOTPROTON_TESTFEAT]
+label = Test
+on = 1
+stage = $work/stage
+EOF
+run NOTPROTON_TESTFEAT=1 "$game" > /dev/null
+printf 'ours v2\n' > "$work/stage/d3d11.dll"
+run NOTPROTON_TESTFEAT=1 "$game" > /dev/null
+ok "an updated plugin DLL keeps the first original" "$(cat "$sys32/d3d11.dll")|$(cat "$keep/original/d3d11.dll")" "ours v2|shipped"
+printf 'by wine\n' > "$sys32/d3d11.dll"
+run NOTPROTON_TESTFEAT=1 "$game" > /dev/null
+ok "a DLL replaced under the plugin becomes the original" "$(cat "$keep/original/d3d11.dll")" "by wine"
+printf 'ours\n' > "$work/stage/d3d11.dll"
+
+reset
+rm -rf "$keep"
+conf 50-test.conf <<EOF
+[NOTPROTON_TESTFEAT]
+label = Test
+on = 1
+stage = $work/stage
+EOF
+printf 'ours\n' > "$sys32/dxgi.dll"
+run NOTPROTON_TESTFEAT=1 "$game" > /dev/null
+run NOTPROTON_TESTFEAT=0 "$game" > /dev/null
+ok "an identical DLL the prefix already had stays" "$(cat "$sys32/dxgi.dll")|$(cat "$sys32/d3d11.dll")" "ours|shipped"
+
+reset
+rm -rf "$keep"
+conf 50-test.conf <<EOF
+[NOTPROTON_TESTFEAT]
+label = Test
+on = 1
+stage = $work/stage
+EOF
+run NOTPROTON_TESTFEAT=1 "$game" > /dev/null
+: > "$work/log"
+chmod a-w "$sys32"
+run NOTPROTON_TESTFEAT=0 "$game" > /dev/null || true
+chmod u+w "$sys32"
+ok "a restore that fails keeps the record" \
+   "$(cat "$sys32/d3d11.dll")|$(cat "$keep/original/d3d11.dll" 2>/dev/null)|$(find "$keep/from-plugins" -type f | sed 's|.*/||' | sort | tr '\n' ' ')" "ours|shipped|d3d11.dll dxgi.dll "
+ok "and says so" "$(grep -c "failed to restore" "$work/log")" "2"
+run NOTPROTON_TESTFEAT=0 "$game" > /dev/null
+ok "the next launch puts it back" \
+   "$(cat "$sys32/d3d11.dll")|$([ -e "$sys32/dxgi.dll" ] || echo gone)|$(find "$keep" -type f | wc -l | tr -d ' ')" "shipped|gone|0"
+
+reset
+rm -rf "$keep"
+conf 50-test.conf <<EOF
+[NOTPROTON_TESTFEAT]
+label = Test
+on = 1
+stage = $work/stage
+EOF
+mkdir -p "$keep/from-plugins" "$keep/original"
+chmod a-w "$keep/from-plugins"
+run NOTPROTON_TESTFEAT=1 "$game" > /dev/null || true
+chmod u+w "$keep/from-plugins"
+ok "unrecorded DLL is not staged" "$(cat "$sys32/d3d11.dll")|$([ -e "$sys32/dxgi.dll" ] || echo gone)" "shipped|gone"
+run NOTPROTON_TESTFEAT=1 "$game" > /dev/null
+run NOTPROTON_TESTFEAT=0 "$game" > /dev/null
+ok "and the original survives" "$(cat "$sys32/d3d11.dll")" "shipped"
+
+reset
+rm -rf "$keep"
+conf 50-test.conf <<EOF
+[NOTPROTON_TESTFEAT]
+label = Test
+on = 1
+stage = $work/stage
+EOF
+run NOTPROTON_TESTFEAT=1 "$game" > /dev/null
+rm -f "$sys32/d3d11.dll" "$sys32/dxgi.dll"
+run NOTPROTON_TESTFEAT=0 "$game" > /dev/null
+ok "deleted plugin DLL gets its original back" \
+   "$(cat "$sys32/d3d11.dll" 2>/dev/null)|$([ -e "$sys32/dxgi.dll" ] || echo gone)|$(find "$keep" -type f | wc -l | tr -d ' ')" "shipped|gone|0"
+
+reset
+rm -rf "$keep"
+conf 50-test.conf <<EOF
+[NOTPROTON_TESTFEAT]
+label = Test
+on = 1
+stage = $work/stage
+EOF
+run NOTPROTON_TESTFEAT=1 "$game" > /dev/null
+mv "$work/stage/d3d11.dll" "$work/stage/D3D11.dll"
+run NOTPROTON_TESTFEAT=1 "$game" > /dev/null
+mv "$work/stage/D3D11.dll" "$work/stage/d3d11.dll"
+ok "a DLL renamed to other capitals stays while the plugin is on" "$(cat "$sys32/d3d11.dll")" "ours"
+
+builtin_dll() { printf '%064d%s %s\n' 0 "Wine builtin DLL" "$1"; }
+mkdir -p "$work/x86_64-windows"
+builtin_dll new > "$work/x86_64-windows/d3d11.dll"
+builtin_dll new > "$work/x86_64-windows/dxgi.dll"
+restore
+rm -rf "$keep"
+builtin_dll old > "$sys32/d3d11.dll"
+printf 'native\n' > "$sys32/dxgi.dll"
+run NOTPROTON_TESTFEAT=1 "$game" > /dev/null
+run NOTPROTON_TESTFEAT=0 "$game" > /dev/null
+ok "a builtin comes back from the runner, not from the copy" "$(cmp -s "$sys32/d3d11.dll" "$work/x86_64-windows/d3d11.dll" && echo same)" "same"
+ok "a native DLL comes back as it was" "$(cat "$sys32/dxgi.dll")" "native"
+rm -rf "$work/x86_64-windows" "$keep"
+restore
 
 reset
 printf '[NOTPROTON_CR]\r\nlabel = CR\r\non = 1 \r\noverrides = cr=n\r\n' > "$feats/10-cr.conf"
@@ -193,7 +340,7 @@ ok "a child of a choice parent on Default does not" "$(line "$out" 1)" "steamcli
 rm -f "$work/lib/feat.dylib"
 out=$(run NOTPROTON_PARENT=1 NOTPROTON_CHILD=1)
 ok "nor does a child of a parent not installed" "$(line "$out" 1)|$(line "$out" 2)" "steamclient=n;lsteamclient=b|"
-printf 'dylib\n' > "$work/lib/feat.dylib"
+fat_dylib "$work/lib/feat.dylib"
 
 reset
 # A value is as long as a line allows now; only the line and the caps still bind.
@@ -235,7 +382,7 @@ ok "files sort by byte, as in webpatch.c" "$(line "$out" 1)" "steamclient=n;lste
 
 reset
 mkdir -p "$work/co:lon"
-printf 'dylib\n' > "$work/co:lon/feat.dylib"
+fat_dylib "$work/co:lon/feat.dylib"
 conf 10-colon.conf <<EOF
 [NOTPROTON_COLON]
 label = Colon
@@ -244,6 +391,54 @@ inject = 1
 EOF
 out=$(run NOTPROTON_COLON=1)
 ok "a dylib path with a colon is not loaded" "$(line "$out" 2)" ""
+
+reset
+printf '\317\372\355\376\007\000\000\001' > "$work/lib/x86.dylib"
+printf 'text\n' > "$work/lib/text.dylib"
+conf 10-arch.conf <<EOF
+[NOTPROTON_X86]
+label = X86
+requires = $work/lib/x86.dylib
+inject = 1
+[NOTPROTON_TEXT]
+label = Text
+requires = $work/lib/text.dylib
+inject = 1
+EOF
+: > "$work/log"
+out=$(run NOTPROTON_X86=1 NOTPROTON_TEXT=1)
+ok "an x86_64 dylib loads into Rosetta's Wine" "$(line "$out" 2)" "$work/lib/x86.dylib"
+out=$(run wine_unix="$work/aarch64-unix" NOTPROTON_X86=1)
+ok "and is skipped on arm64 Wine rather than aborting the game" "$(line "$out" 2)" ""
+ok "which is logged" "$(grep -c 'X86 is skipped as .* has no arm64 code' "$work/log")" "1"
+ok "a file that is no Mach-O is skipped" "$(grep -c 'TEXT is skipped as .* has no x86_64 code' "$work/log")" "1"
+
+reset
+conf 10-shared.conf <<EOF
+[NOTPROTON_SHARED]
+label = Shared
+requires = $work/lib/feat.dylib
+inject = 1
+env = SHARED_HUD=1
+env = SHARED_PATH=~/hud
+[NOTPROTON_ENVONLY]
+label = Env only
+env = ENVONLY=2
+[NOTPROTON_STAGED]
+label = Staged
+env = STAGED=1
+overrides = staged=n
+EOF
+out=$(run NOTPROTON_PLUGIN_LIBS="$work/lib/feat.dylib" SHARED_HUD=1 SHARED_PATH="/a:$work/hud")
+ok "the shared form turns a plugin on" "$(line "$out" 2)" "$work/lib/feat.dylib"
+out=$(run NOTPROTON_PLUGIN_LIBS="$work/lib/feat.dylib" SHARED_HUD=0 SHARED_PATH="$work/hud")
+ok "but only with its variables as the plugin sets them" "$(line "$out" 2)" ""
+out=$(run NOTPROTON_PLUGIN_LIBS="$work/other.dylib" SHARED_HUD=1 SHARED_PATH="$work/hud")
+ok "a saved dylib no plugin names is not loaded" "$(line "$out" 2)" ""
+out=$(run ENVONLY=2)
+ok "an env-only plugin is on when its variable is" "$(line "$out" 3 | grep -c '^ENVONLY=2$')" "1"
+out=$(run STAGED=1)
+ok "a plugin that stages files needs its own switch" "$(line "$out" 1)" "steamclient=n;lsteamclient=b"
 
 reset
 conf 10-reserved.conf <<EOF
@@ -268,6 +463,27 @@ EOF
 out=$(run NOTPROTON_SAME=1)
 ok "env is kept from HOME and NOTPROTON_ as NOTPROTON_ENV_ is, and Wine's own settings pass" \
   "$(line "$out" 3)|$(line "$out" 4)" "WINEDEBUG=+loaddll|"
+
+reset
+conf 10-patha.conf <<EOF
+[NOTPROTON_PATHA]
+label = Path A
+env = GST_PLUGIN_PATH=~/a
+env = OTHER=1
+EOF
+conf 20-pathb.conf <<EOF
+[NOTPROTON_PATHB]
+label = Path B
+env = GST_PLUGIN_PATH=~/b
+env = OTHER=2
+EOF
+out=$(run NOTPROTON_PATHA=1 NOTPROTON_PATHB=1)
+ok "two plugins setting one *_PATH get both folders" \
+  "$(printf '%s\n' "$out" | grep -c '^GST_PLUGIN_PATH=')|$(printf '%s\n' "$out" | grep '^GST_PLUGIN_PATH=')" \
+  "1|GST_PLUGIN_PATH=$work/a:$work/b"
+ok "other variables still take the last value" "$(printf '%s\n' "$out" | grep -c '^OTHER=')" "2"
+out=$(run NOTPROTON_PATHB=1)
+ok "one plugin's *_PATH is left alone" "$(printf '%s\n' "$out" | grep '^GST_PLUGIN_PATH=')" "GST_PLUGIN_PATH=$work/b"
 
 reset
 mkdir -p "$sys32/dxgi.dll"
@@ -298,18 +514,19 @@ inject=$(loader_macos="$work" WINELOADER=x loader_root="$work" HOME="$work" \
   sh -c 'eval "$1"; sed -n "/^shim=/,/NOTPROTON_GAME_CWD/p" "$loader_macos/launcher"' sh "$launcher")
 mkdir -p "$work/Library/Application Support/protonish"
 : > "$work/Library/Application Support/protonish/overlay-shim.dylib"
-# A plugin may name the tools it is for, and the launch has to agree with the panel about
+# A plugin names what it is compatible with, and the launch has to agree with the panel about
 # it: a row hidden under one runner must not quietly apply there.
 reset
 conf 10-picky.conf <<EOF
 [NOTPROTON_PICKY]
 label = Picky
-tools = protonish-fex*
+compatible_with = protonish-fex*
 overrides = picky=n
 EOF
 conf 20-any.conf <<EOF
 [NOTPROTON_ANY]
 label = Any
+compatible_with = *
 overrides = any=n
 EOF
 out=$(run np_tool_name=protonish-26.3 NOTPROTON_PICKY=1 NOTPROTON_ANY=1)
@@ -318,6 +535,113 @@ ok "a plugin for other tools does not apply" "$(line "$out" 1)" \
 out=$(run np_tool_name=protonish-fex-rosetta NOTPROTON_PICKY=1 NOTPROTON_ANY=1)
 ok "and does on a tool its pattern matches" "$(line "$out" 1)" \
    "steamclient=n;lsteamclient=b;picky=n;any=n"
+
+launcher() {
+  # shellcheck disable=SC2016 # expanded by the inner shell
+  env -i PATH="$PATH" HOME="$work" np_support="$work/Library/Application Support/protonish" \
+    log="$work/log" WINEPREFIX="$work/pfx" np_flavor=rosetta verb=waitforexitandrun "$@" \
+    sh -c 'set -e; . "$1/block.sh"; printf "%s" "$np_feat_launcher"' sh "$work"
+}
+printf 'exe\n' > "$work/lib/first.exe"
+printf 'exe\n' > "$work/lib/second.exe"
+reset
+conf 10-first.conf <<EOF
+[NOTPROTON_FIRST]
+label = First
+launcher = lib/first.exe
+EOF
+conf 20-second.conf <<EOF
+[NOTPROTON_SECOND]
+label = Second
+launcher = lib/second.exe
+EOF
+conf 30-gone.conf <<EOF
+[NOTPROTON_GONE]
+label = Gone
+launcher = lib/missing.exe
+EOF
+ok "a launcher is resolved from the home folder" "$(launcher NOTPROTON_SECOND=1)" "$work/lib/second.exe"
+: > "$work/log"
+ok "the first file's launcher wins" "$(launcher NOTPROTON_FIRST=1 NOTPROTON_SECOND=1)" "$work/lib/first.exe"
+ok "and the log names the one that lost" "$(grep -c "NOTPROTON_SECOND's launcher is skipped" "$work/log")" "1"
+ok "a launcher that isn't there is skipped" "$(launcher NOTPROTON_GONE=1)" ""
+ok "a launcher is only used to start the game" "$(launcher NOTPROTON_FIRST=1 verb=run)" ""
+
+present() {
+  # shellcheck disable=SC2016 # expanded by the inner shell
+  env -i PATH="$PATH" HOME="$work" np_support="$work/Library/Application Support/protonish" \
+    log="$work/log" WINEPREFIX="$work/pfx" np_flavor=rosetta NOTPROTON_HERE=1 SteamGameId="$1" \
+    sh -c 'set -e; b=$1; shift; . "$b/block.sh"; printf "%s" "$np_feat_envs"' sh "$work" "$2"
+}
+mkdir -p "$work/hub/games/A Game"
+printf 'exe\n' > "$work/hub/launcher.exe"
+printf 'exe\n' > "$work/hub/games/A Game/game.exe"
+reset
+conf 10-here.conf <<EOF
+[NOTPROTON_HERE]
+label = Here
+present = games/*/game.exe
+env = HERE=1
+EOF
+shortcut=12884901892328521728
+ok "a shortcut with the file gets the row" \
+  "$(present "$shortcut" "$work/hub/launcher.exe" | grep -c '^HERE=1$')" 1
+ok "a shortcut without it doesn't" \
+  "$(present "$shortcut" "$work/lib/first.exe" | grep -c '^HERE=1$')" 0
+ok "neither does a Steam game, file or not" \
+  "$(present 220240 "$work/hub/launcher.exe" | grep -c '^HERE=1$')" 0
+
+reset
+conf 10-flavour.conf <<EOF
+[NOTPROTON_FEXONLY]
+label = FEX only
+compatible_with = fex
+overrides = fexonly=n
+EOF
+conf 20-quiet.conf <<EOF
+[NOTPROTON_QUIET]
+label = Said nothing
+overrides = quiet=n
+EOF
+out=$(run np_tool_name=protonish-fex-rosetta np_flavor=fex \
+         NOTPROTON_FEXONLY=1 NOTPROTON_QUIET=1)
+ok "a flavor matches, and a row that said nothing runs on FEX too" "$(line "$out" 1)" \
+   "steamclient=n;lsteamclient=b;fexonly=n;quiet=n"
+out=$(run np_tool_name=protonish-26.3 NOTPROTON_FEXONLY=1 NOTPROTON_QUIET=1)
+ok "and on rosetta only the row that said nothing" "$(line "$out" 1)" \
+   "steamclient=n;lsteamclient=b;quiet=n"
+
+reset
+conf 10-inherit.conf <<EOF
+[NOTPROTON_PARENT]
+label = Parent
+compatible_with = fex
+on = 1
+[NOTPROTON_CHILD]
+label = Child
+depends = NOTPROTON_PARENT
+overrides = child=n
+EOF
+out=$(run np_tool_name=protonish-fex-rosetta np_flavor=fex \
+         NOTPROTON_PARENT=1 NOTPROTON_CHILD=1)
+ok "a child takes its parent's answer" "$(line "$out" 1)" \
+   "steamclient=n;lsteamclient=b;child=n"
+out=$(run np_tool_name=protonish-26.3 NOTPROTON_PARENT=1 NOTPROTON_CHILD=1)
+ok "and loses it where the parent has none" "$(line "$out" 1)" \
+   "steamclient=n;lsteamclient=b"
+
+reset
+conf 10-old.conf <<EOF
+[NOTPROTON_OLD]
+label = Old
+tools = protonish-26.3
+overrides = old=n
+EOF
+ok "tools still names a tool" "$(line "$(run np_tool_name=protonish-26.3 NOTPROTON_OLD=1)" 1)" \
+   "steamclient=n;lsteamclient=b;old=n"
+ok "and leaves the others out" \
+   "$(line "$(run np_tool_name=protonish-fex-rosetta np_flavor=fex NOTPROTON_OLD=1)" 1)" \
+   "steamclient=n;lsteamclient=b"
 
 # shellcheck disable=SC2016 # expanded by the inner shell
 dyld=$(env -i HOME="$work" STEAM_DYLD_INSERT_LIBRARIES=/o.dylib NOTPROTON_FEATURE_DYLIBS=/f.dylib \
@@ -329,31 +653,310 @@ dyld=$(env -i HOME="$work" NOTPROTON_FEATURE_DYLIBS=/f.dylib \
   sh -c 'eval "$1"; printf "%s|%s" "$DYLD_INSERT_LIBRARIES" "${NOTPROTON_OVERLAY_SHIM:+shim}"' sh "$inject")
 ok "plugin dylibs load without the overlay shim" "$dyld" "/f.dylib|"
 
-fex=$(sed -n '/^shortcut_game_id() {/,/^}$/p; /^fex_overlay() {/,/^}$/p' "$SRC")
-support="$work/Library/Application Support/protonish"
-shortcut=11221654761612771328
+host="$work/Library/Application Support/protonish/plugin-host.dylib"
+reset
+conf 10-patch.conf <<EOF
+[NOTPROTON_PATCHA]
+label = Patch A
+patch = winegstreamer.dll: 31 d2 e8 ?? 75=eb | 31 d2 e9 ?? 75=eb
+patch = D3DMetal: 31=b0 c0=01 c3 90
+[NOTPROTON_PATCHB]
+label = Patch B
+patch = winemac.drv: 48 8b 0b 41=42 b8
+EOF
+rm -f "$host"
+: > "$work/log"
+out=$(run NOTPROTON_PATCHA=1 NOTPROTON_PATCHB=1)
+ok "patches without the plugin host load nothing" "$(line "$out" 2)|$(line "$out" 3)" "|"
+ok "and the launch log says why" "$(grep -c "plugin-host.dylib is missing" "$work/log")" "1"
+: > "$host"
+out=$(run NOTPROTON_PATCHA=1 NOTPROTON_PATCHB=1)
+ok "patches load the plugin host" "$(line "$out" 2)" "$host"
+ok "and hand it every active plugin's patches" "$(line "$out" 3)" \
+   "NOTPROTON_PLUGIN_PATCHES=NOTPROTON_PATCHA:winegstreamer.dll: 31 d2 e8 ?? 75=eb | 31 d2 e9 ?? 75=eb;NOTPROTON_PATCHA:D3DMetal: 31=b0 c0=01 c3 90;NOTPROTON_PATCHB:winemac.drv: 48 8b 0b 41=42 b8"
+out=$(run NOTPROTON_PATCHA=1 NOTPROTON_PATCHB=0)
+ok "a plugin switched off hands over none" "$(line "$out" 3)" \
+   "NOTPROTON_PLUGIN_PATCHES=NOTPROTON_PATCHA:winegstreamer.dll: 31 d2 e8 ?? 75=eb | 31 d2 e9 ?? 75=eb;NOTPROTON_PATCHA:D3DMetal: 31=b0 c0=01 c3 90"
+out=$(run NOTPROTON_PATCHA=0 NOTPROTON_PATCHB=0)
+ok "no active patches load no host" "$(line "$out" 2)|$(line "$out" 3)" "|"
+
+conf 20-inject.conf <<EOF
+[NOTPROTON_INJECTED]
+label = Injected
+on = 1
+inject = 1
+requires = lib/feat.dylib
+EOF
+out=$(run NOTPROTON_PATCHA=0 NOTPROTON_PATCHB=0 NOTPROTON_INJECTED=1)
+ok "inject plugin, no host" "$(line "$out" 2)" "$work/lib/feat.dylib"
+out=$(run NOTPROTON_PATCHA=1 NOTPROTON_PATCHB=0 NOTPROTON_INJECTED=1)
+ok "patches and inject plugin" "$(line "$out" 2)" "$host:$work/lib/feat.dylib"
+: > "$host"
+: > "$work/log"
+out=$(run NOTPROTON_PATCHA=1 NOTPROTON_PATCHB=1 NOTPROTON_INJECTED=1 wine_unix="$work/aarch64-unix")
+ok "FEX, no loader staged" "$(line "$out" 2)|$(printf '%s' "$out" | grep -c NOTPROTON_PLUGIN_LIBS)" "|0"
+ok "logged" "$(grep -c "plugin loader isn't staged" "$work/log")" "1"
 mkdir -p "$work/steam"
 : > "$work/steam/npload.so"
-: > "$support/overlay-shim.dylib"
-overlay() {
-  : > "$work/log"
+out=$(run NOTPROTON_PATCHA=1 NOTPROTON_PATCHB=0 NOTPROTON_INJECTED=1 wine_unix="$work/aarch64-unix" \
+  prefix_steam="$work/steam")
+ok "FEX, nothing inserted" "$(line "$out" 2)" ""
+ok "FEX, the patched ntdll gets the libraries" "$(line "$out" 3)" "NOTPROTON_PLUGIN_LIBS=$host:$work/lib/feat.dylib"
+out=$(run NOTPROTON_PATCHA=0 NOTPROTON_PATCHB=0 NOTPROTON_INJECTED=0 wine_unix="$work/aarch64-unix" \
+  prefix_steam="$work/steam")
+ok "FEX, no plugins, no libraries" "$(printf '%s' "$out" | grep -c NOTPROTON_PLUGIN_LIBS)" "0"
+shortcut=11221654761612771328
+out=$(run NOTPROTON_PATCHA=0 NOTPROTON_PATCHB=0 NOTPROTON_INJECTED=0 wine_unix="$work/aarch64-unix" \
+  prefix_steam="$work/steam" STEAM_DYLD_INSERT_LIBRARIES="$work/a.dylib:$work/b.dylib" SteamGameId=$shortcut NOTPROTON_FEX_OVERLAY=1)
+ok "FEX shortcut, the overlay rides the plugin loader behind the shim" "$(line "$out" 3)" \
+   "NOTPROTON_PLUGIN_LIBS=$work/Library/Application Support/protonish/overlay-shim.dylib:$work/a.dylib:$work/b.dylib"
+out=$(run NOTPROTON_PATCHA=0 NOTPROTON_PATCHB=0 NOTPROTON_INJECTED=1 wine_unix="$work/aarch64-unix" \
+  prefix_steam="$work/steam" STEAM_DYLD_INSERT_LIBRARIES="$work/a.dylib" SteamGameId=$shortcut NOTPROTON_FEX_OVERLAY=1)
+ok "FEX shortcut, plugins load after the overlay" "$(line "$out" 3)" \
+   "NOTPROTON_PLUGIN_LIBS=$work/Library/Application Support/protonish/overlay-shim.dylib:$work/a.dylib:$work/lib/feat.dylib"
+out=$(run NOTPROTON_PATCHA=0 NOTPROTON_PATCHB=0 NOTPROTON_INJECTED=1 wine_unix="$work/aarch64-unix" \
+  prefix_steam="$work/steam" STEAM_DYLD_INSERT_LIBRARIES="$work/a.dylib" SteamGameId=730 NOTPROTON_FEX_OVERLAY=1)
+ok "FEX Steam game, the overlay is left to lsteamclient" "$(line "$out" 3)" \
+   "NOTPROTON_PLUGIN_LIBS=$work/lib/feat.dylib"
+out=$(run NOTPROTON_PATCHA=0 NOTPROTON_PATCHB=0 NOTPROTON_INJECTED=1 wine_unix="$work/aarch64-unix" \
+  prefix_steam="$work/steam" STEAM_DYLD_INSERT_LIBRARIES="$work/a.dylib" SteamGameId=$shortcut)
+ok "FEX shortcut, the overlay stays out unless it is turned on" "$(line "$out" 3)" \
+   "NOTPROTON_PLUGIN_LIBS=$work/lib/feat.dylib"
+out=$(run NOTPROTON_PATCHA=0 NOTPROTON_PATCHB=0 NOTPROTON_INJECTED=1 wine_unix="$work/aarch64-unix" \
+  prefix_steam="$work/steam" STEAM_DYLD_INSERT_LIBRARIES="$work/a.dylib" SteamGameId=$shortcut NOTPROTON_FEX_OVERLAY=0)
+ok "and a 0 keeps it out" "$(line "$out" 3)" "NOTPROTON_PLUGIN_LIBS=$work/lib/feat.dylib"
+out=$(run NOTPROTON_PATCHA=0 NOTPROTON_PATCHB=0 NOTPROTON_INJECTED=0 wine_unix="$work/aarch64-unix" \
+  prefix_steam="$work/steam" STEAM_DYLD_INSERT_LIBRARIES="$work/a.dylib" NOTPROTON_FEX_OVERLAY=1)
+ok "FEX, no game ID, no overlay libraries" "$(printf '%s' "$out" | grep -c NOTPROTON_PLUGIN_LIBS)" "0"
+: > "$work/log"
+out=$(run NOTPROTON_PATCHA=0 NOTPROTON_PATCHB=0 NOTPROTON_INJECTED=0 wine_unix="$work/aarch64-unix" \
+  STEAM_DYLD_INSERT_LIBRARIES="$work/a.dylib" SteamGameId=$shortcut NOTPROTON_FEX_OVERLAY=1)
+ok "FEX shortcut without the loader says the overlay is off" \
+   "$(printf '%s' "$out" | grep -c NOTPROTON_PLUGIN_LIBS)|$(grep -c "no overlay for this shortcut" "$work/log")" "0|1"
+out=$(run NOTPROTON_PATCHA=0 NOTPROTON_PATCHB=0 NOTPROTON_INJECTED=0 prefix_steam="$work/steam" \
+  STEAM_DYLD_INSERT_LIBRARIES="$work/a.dylib" SteamGameId=$shortcut NOTPROTON_FEX_OVERLAY=1)
+ok "Rosetta, the overlay stays on the insert list" "$(printf '%s' "$out" | grep -c NOTPROTON_PLUGIN_LIBS)" "0"
+
+reset
+conf 10-variant.conf <<EOF
+[NOTPROTON_VARFEAT]
+label = Variant
+stage = $work/stage
+overrides = d3d11=n
+variants = headset
+EOF
+: > "$work/log"
+out=$(run NOTPROTON_VARFEAT=1)
+ok "unusable variant stages nothing" "$(cat "$sys32/d3d11.dll")|$(line "$out" 1)" \
+   "shipped|steamclient=n;lsteamclient=b"
+ok "logged" \
+   "$(grep -c "NOTPROTON_VARFEAT skipped, variant headset can't be used" "$work/log")" "1"
+out=$(run NOTPROTON_VARFEAT=1 NP_TEST_VARIANTS=headset)
+ok "usable variant stages" "$(cat "$sys32/d3d11.dll")|$(line "$out" 1)" \
+   "ours|steamclient=n;lsteamclient=b;d3d11=n"
+
+reset
+rm -f "$work/hook-calls"
+for h in a b; do
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\nprintf "%%s %%s\\n" "${0##*/}" "$*" >> "$HOME/hook-calls"\n' > "$work/hook-$h.sh"
+  chmod +x "$work/hook-$h.sh"
+done
+early=$(sed -n '/^report_early_exit() {/,/^trap report_early_exit EXIT$/p' "$SRC")
+[ -n "$early" ] || { echo "FAIL: report_early_exit not found in $SRC"; exit 1; }
+printf '%s\n' "$early" > "$work/early.sh"
+# Runs $1 after loading the plugin block.
+hooks() {
+  then=$1
+  shift
   # shellcheck disable=SC2016 # expanded by the inner shell
-  env -i PATH="$PATH" np_support="$support" log="$work/log" np_feat_envs=KEPT=1 wine_unix=/w/aarch64-unix \
-    prefix_steam="$work/steam" STEAM_DYLD_INSERT_LIBRARIES=/a.dylib:/b.dylib SteamGameId="$shortcut" \
-    NOTPROTON_FEX_OVERLAY=1 "$@" sh -c 'set -e; eval "$1"; fex_overlay; printf "%s" "$np_feat_envs"' sh "$fex"
+  env -i PATH="$PATH" HOME="$work" np_support="$work/Library/Application Support/protonish" \
+    log="$work/log" WINEPREFIX="$work/pfx" WINEDLLOVERRIDES="steamclient=n;lsteamclient=b" \
+    wine_unix="$work/x86_64-unix" np_flavor=rosetta verb=waitforexitandrun "$@" \
+    sh -c 'set -e; kill_wine_prefix() { echo killed >> "$HOME/hook-calls"; }
+           . "$1/early.sh"; . "$1/block.sh"; eval "$2"' sh "$work" "$then" > /dev/null 2>&1 || true
 }
-ok "FEX shortcut, the overlay loads behind the shim" "$(overlay)" "NOTPROTON_PLUGIN_LIBS=$support/overlay-shim.dylib:/a.dylib:/b.dylib
-KEPT=1"
-ok "FEX Steam game, the overlay is left to lsteamclient" "$(overlay SteamGameId=730)" KEPT=1
-ok "FEX, no game ID, no overlay" "$(overlay SteamGameId=)" KEPT=1
-ok "FEX shortcut, the overlay is off unless turned on" "$(overlay NOTPROTON_FEX_OVERLAY=)" KEPT=1
-ok "and a 0 keeps it off" "$(overlay NOTPROTON_FEX_OVERLAY=0)" KEPT=1
-ok "FEX shortcut, nothing to load without Steam's overlay" "$(overlay STEAM_DYLD_INSERT_LIBRARIES=)" KEPT=1
-ok "Rosetta keeps the insert list" "$(overlay wine_unix=/w/x86_64-unix)" KEPT=1
-ok "FEX shortcut without npload.so" "$(overlay prefix_steam="$work/none")|$(grep -c "npload.so isn't staged" "$work/log")" "KEPT=1|1"
-rm "$support/overlay-shim.dylib"
-ok "FEX shortcut without the shim" "$(overlay)" "NOTPROTON_PLUGIN_LIBS=/a.dylib:/b.dylib
-KEPT=1"
+calls() {
+  [ ! -f "$work/hook-calls" ] || tr '\n' '|' < "$work/hook-calls"
+  rm -f "$work/hook-calls"
+}
+conf 50-hook.conf <<EOF
+[NOTPROTON_HOOK_A]
+label = Hook A
+on = 1
+prelaunch = hook-a.sh
+postexit = hook-a.sh
+
+[NOTPROTON_HOOK_B]
+label = Hook B
+on = 1
+prelaunch = hook-b.sh
+postexit = hook-b.sh
+EOF
+hooks 'np_postexit_run 7' NOTPROTON_HOOK_A=1
+ok "prelaunch and postexit get the game, postexit the status too" "$(calls)" \
+   "hook-a.sh prelaunch $work|hook-a.sh postexit 7 $work|"
+hooks 'np_postexit_run 0' NOTPROTON_HOOK_A=1 NOTPROTON_HOOK_B=1
+ok "postexit runs in reverse order" "$(calls)" \
+   "hook-a.sh prelaunch $work|hook-b.sh prelaunch $work|hook-b.sh postexit 0 $work|hook-a.sh postexit 0 $work|"
+cp "$work/hook-a.sh" "$work/hook-a.orig"
+printf 'cat > /dev/null\n' >> "$work/hook-a.sh"
+hooks 'np_postexit_run 0' NOTPROTON_HOOK_A=1 NOTPROTON_HOOK_B=1
+ok "a hook that reads its input leaves the next one" "$(calls)" \
+   "hook-a.sh prelaunch $work|hook-b.sh prelaunch $work|hook-b.sh postexit 0 $work|hook-a.sh postexit 0 $work|"
+mv "$work/hook-a.orig" "$work/hook-a.sh"
+hooks 'np_postexit_run 0; np_postexit_run 0' NOTPROTON_HOOK_A=1
+ok "postexit runs once" "$(calls)" "hook-a.sh prelaunch $work|hook-a.sh postexit 0 $work|"
+hooks 'false' NOTPROTON_HOOK_A=1
+ok "a failure after prelaunch kills the prefix, then runs postexit" "$(calls)" \
+   "hook-a.sh prelaunch $work|killed|hook-a.sh postexit 1 $work|"
+hooks 'exit 143' NOTPROTON_HOOK_A=1
+ok "so does Stop before the game starts" "$(calls)" \
+   "hook-a.sh prelaunch $work|killed|hook-a.sh postexit 143 $work|"
+hooks 'np_postexit_run 0' NOTPROTON_HOOK_A=0
+ok "a plugin switched off runs neither" "$(calls)" ""
+chmod -x "$work/hook-b.sh"
+hooks 'np_postexit_run 0' NOTPROTON_HOOK_B=1
+ok "a script that can't run is skipped" "$(calls)" ""
+ok "and logged" "$(grep -c "hook-b.sh isn't runnable" "$work/log")" "2"
+
+tail=$(sed -n '/^open_pid=\$!$/,$p' "$SRC")
+# shellcheck disable=SC2016
+ok "after the game, postexit runs once the prefix is killed" \
+   "$(printf '%s\n' "$tail" | grep -A1 '^kill_wine_prefix$' | head -2 | tr '\n' '|')" \
+   'kill_wine_prefix|np_postexit_run "$status"|'
+# shellcheck disable=SC2016
+ok "and when the script exits after the launch starts" \
+   "$(sed -n '/^np_hook_target=/,/^open_pid=\$!$/p' "$SRC" | grep -c '^trap .np_postexit_run "\$?". EXIT$')" "1"
+
+reset
+conf 10-vk.conf <<EOF
+[NOTPROTON_VK]
+label = Vulkan driver
+graphics_backends = auto dxvk
+env = VK_DRIVER=kk
+EOF
+conf 20-vksub.conf <<EOF
+[NOTPROTON_VK_SUB]
+label = Vulkan sub
+depends = NOTPROTON_VK
+env = VK_SUB=1
+EOF
+: > "$work/log"
+ok "a graphics_backends row runs with Automatic" "$(run NOTPROTON_VK=1 | grep -c '^VK_DRIVER=kk$')" "1"
+ok "and with a backend it lists" \
+   "$(run NOTPROTON_VK=1 CX_GRAPHICS_BACKEND=dxvk | grep -c '^VK_DRIVER=kk$')" "1"
+out=$(run NOTPROTON_VK=1 NOTPROTON_VK_SUB=1 CX_GRAPHICS_BACKEND=d3dmetal)
+ok "not with one it doesn't list, nor its sub-options" "$(printf '%s\n' "$out" | grep -c '^VK_')" "0"
+ok "and the log says why" "$(grep -c 'NOTPROTON_VK is on but is skipped as it isn.t for the d3dmetal graphics backend' "$work/log")" "1"
+ok "D3DMetal on an arm64 runner counts as Automatic" \
+   "$(run NOTPROTON_VK=1 CX_GRAPHICS_BACKEND=d3dmetal wine_unix="$work/aarch64-unix" | grep -c '^VK_DRIVER=kk$')" "1"
+
+reset
+pe() {
+  { printf 'MZ'; head -c 58 /dev/zero; printf '\100\000\000\000'; printf 'PE\000\000%b' "$2"
+    head -c 18 /dev/zero; printf '%b' "$3"; head -c 64 /dev/zero; } > "$1"
+}
+pe "$work/lib/fix.dll" '\144\206' '\013\002'
+pe "$work/lib/fix32.dll" '\114\001' '\013\001'
+pe "$work/lib/arm.dll" '\144\252' '\013\002'
+mkdir -p "$work/lib/a|b"
+pe "$work/lib/a|b/fix.dll" '\144\206' '\013\002'
+conf 10-dll.conf <<EOF
+[NOTPROTON_DLL]
+label = DLL
+requires = $work/lib/fix.dll
+inject = 1
+processes = Real Game.exe
+processes = other.exe
+apps = 71230
+[NOTPROTON_DLLGAME]
+label = Game only
+requires = $work/lib/fix.dll
+inject = 1
+processes = Real Game.exe
+[NOTPROTON_DLLSPACE]
+label = Space
+requires = $work/lib/a b/fix.dll
+inject = 1
+[NOTPROTON_DLLUTF]
+label = Utf
+requires = $work/lib/é/fix.dll
+inject = 1
+[NOTPROTON_DLL32]
+label = DLL32
+requires = $work/lib/fix32.dll
+inject = 1
+[NOTPROTON_DLLBOTH]
+label = Both
+requires = $work/lib/fix.dll
+requires = $work/lib/missing.dll
+requires = $work/lib/fix32.dll
+inject = 1
+[NOTPROTON_DLLARM]
+label = Arm
+requires = $work/lib/arm.dll
+inject = 1
+[NOTPROTON_DLLPIPE]
+label = Pipe
+requires = $work/lib/a|b/fix.dll
+inject = 1
+EOF
+fat_dylib "$work/Library/Application Support/protonish/plugin-host.dylib"
+host="$work/Library/Application Support/protonish/plugin-host.dylib"
+# shellcheck disable=SC2016 # expanded by the inner shell
+run_game() {
+  env -i PATH="$PATH" HOME="$work" np_support="$work/Library/Application Support/protonish" \
+    log="$work/log" WINEPREFIX="$work/pfx" WINEDLLOVERRIDES="" \
+    wine_unix="$work/x86_64-unix" np_flavor=rosetta "$@" \
+    sh -c 'w=$1; shift; set -e; . "$w/block.sh"; printf "%s\n%s\n%s" "$WINEDLLOVERRIDES" "$np_feat_dylibs" "$np_feat_envs"' \
+    sh "$work" "${game_exe:-/games/Game/Game_steam.exe}"
+}
+: > "$work/log"
+out=$(run_game NOTPROTON_DLL=1)
+tab=$(printf '\t')
+ok "a Windows DLL goes to plugin-host, not into the dylibs" "$(line "$out" 2)" "$host"
+ok "on a game it isn't for, the exe Steam starts gets it as well as the ones it names" \
+   "$(printf '%s\n' "$out" | grep '^NOTPROTON_PLUGIN_DLLS=')" \
+   "NOTPROTON_PLUGIN_DLLS=NOTPROTON_DLL${tab}Game_steam.exe,Real Game.exe,other.exe${tab}$work/lib/fix.dll"
+ok "on its own game, only the processes it names, so a launcher is left out" \
+   "$(run_game NOTPROTON_DLL=1 app_id=71230 | grep '^NOTPROTON_PLUGIN_DLLS=' | cut -f2)" "Real Game.exe,other.exe"
+ok "and with no apps, its processes are all it loads into" \
+   "$(run_game NOTPROTON_DLLGAME=1 | grep '^NOTPROTON_PLUGIN_DLLS=' | cut -f2)" "Real Game.exe"
+out=$(run_game NOTPROTON_DLL=1 wine_unix="$work/aarch64-unix")
+ok "FEX tools get it too" "$(printf '%s\n' "$out" | grep -c '^NOTPROTON_PLUGIN_DLLS=NOTPROTON_DLL')" "1"
+out=$(run_game NOTPROTON_DLL32=1)
+ok "a 32-bit DLL goes to plugin-host too" \
+   "$(printf '%s\n' "$out" | grep '^NOTPROTON_PLUGIN_DLLS=')" \
+   "NOTPROTON_PLUGIN_DLLS=NOTPROTON_DLL32${tab}Game_steam.exe${tab}$work/lib/fix32.dll"
+out=$(run_game NOTPROTON_DLLBOTH=1)
+ok "every DLL a row names that exists goes along, so each process can take its own" \
+   "$(printf '%s\n' "$out" | grep '^NOTPROTON_PLUGIN_DLLS=')" \
+   "NOTPROTON_PLUGIN_DLLS=NOTPROTON_DLLBOTH${tab}Game_steam.exe${tab}$work/lib/fix.dll|NOTPROTON_DLLBOTH${tab}Game_steam.exe${tab}$work/lib/fix32.dll"
+: > "$work/log"
+out=$(run_game NOTPROTON_DLLARM=1 NOTPROTON_DLLPIPE=1)
+ok "an arm64 DLL or a path the list can't carry is skipped" "$(line "$out" 2)" ""
+ok "with the reasons logged" \
+   "$(grep -c 'DLLARM skips .* as it isn.t an x86_64 or i386 Windows DLL\|DLLPIPE skips .* as it has a character' "$work/log")" "2"
+mkdir -p "$work/lib/a b" "$work/lib/é"
+cp "$work/lib/fix.dll" "$work/lib/a b/fix.dll"
+cp "$work/lib/fix.dll" "$work/lib/é/fix.dll"
+: > "$work/log"
+out=$(run_game NOTPROTON_DLLSPACE=1 NOTPROTON_DLLUTF=1 LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8)
+ok "paths with a space or non-ASCII load in a UTF-8 locale, as Steam starts it" \
+   "$(printf '%s\n' "$out" | grep '^NOTPROTON_PLUGIN_DLLS=')" \
+   "NOTPROTON_PLUGIN_DLLS=NOTPROTON_DLLSPACE${tab}Game_steam.exe${tab}$work/lib/a b/fix.dll|NOTPROTON_DLLUTF${tab}Game_steam.exe${tab}$work/lib/é/fix.dll"
+out=$(game_exe="/games/Gâme/$(printf 'Ga\314\202me.exe')" run_game NOTPROTON_DLLSPACE=1 LANG=en_US.UTF-8)
+ok "a decomposed exe name is passed composed, as Wine names the process" \
+   "$(printf '%s\n' "$out" | grep '^NOTPROTON_PLUGIN_DLLS=' | cut -f2)" "$(printf 'G\303\242me.exe')"
+: > "$work/log"
+out=$(game_exe="/games/G/a,b.exe" run_game NOTPROTON_DLLSPACE=1)
+ok "an exe name the list can't carry leaves nothing to load into" "$(printf '%s\n' "$out" | grep -c '^NOTPROTON_PLUGIN_DLLS=')" "0"
+ok "and the log says so" "$(grep -c 'DLLSPACE is skipped as it has no process to load into' "$work/log")" "1"
+out=$(game_exe="/games/G/a,b.exe" run_game NOTPROTON_DLL=1)
+ok "but the processes the plugin names still get it" \
+   "$(printf '%s\n' "$out" | grep '^NOTPROTON_PLUGIN_DLLS=' | cut -f2)" "Real Game.exe,other.exe"
+rm -f "$host"
 
 [ "$fail" -eq 0 ] || exit 1
 echo "==> featstagecheck: plugins stage into the prefix and extend the overrides"

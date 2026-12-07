@@ -20,6 +20,8 @@ void np_webpatch_set_fex_tools(const char *const *names, size_t count);
 // at, used to work out which runner variants can be offered for a game.
 void np_webpatch_set_tool_builds(const char *const *names, const char *const *builds,
                                  const char *const *archs, size_t count);
+void np_webpatch_set_tool_flavors(const char *const *names, const char *const *flavors,
+                                  size_t count);
 
 // Sets the tools whose engine cannot run D3DMetal or DXVK; this thread's panel drops
 // those entries for them. Same name rules and limit as the FEX list.
@@ -42,10 +44,16 @@ typedef struct {
 void np_webpatch_set_builds(const np_webpatch_build_t *builds, size_t count);
 
 #define NP_SHOW_ALL_PLUGINS_FILE "show-all-plugins"
+#define NP_DISMISSED_FIXES_FILE "dismissed-fixes"
+#define NP_DISMISSED_MARKS_FILE "dismissed-marks"
+#define NP_DISMISSED_MAX        (256 * 1024)
+#define NP_HIDE_FIX_ALERTS_FILE "hide-fix-alerts"
+#define NP_HIDE_FIX_MARKS_FILE "hide-fix-marks"
 
 // For tests, so they don't depend on the plugins or variants installed on the machine.
 void np_webpatch_set_features(const char *ready, const char *rows);
 void np_webpatch_set_show_all(int on);
+void np_webpatch_set_fix_notices(int hidden);
 void np_webpatch_set_variants(const char *rows);
 char *np_webpatch_live_json(const char *const *names, const char *const *builds,
                             const char *const *archs, size_t count,

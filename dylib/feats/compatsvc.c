@@ -18,6 +18,7 @@
 #include "prefixstate.h"
 #include "webui.h"
 #include "webpatch.h"
+#include "pluginlaunch.h"
 #include "../resolver/anchor.h"
 #include "../util/file.h"
 #include "../util/log.h"
@@ -37,7 +38,13 @@
 #define ROUTE_SET_TOOL_DEFAULTS    "Protonish.SetToolDefaults#1"
 #define ROUTE_APPLY_TOOL_DEFAULTS  "Protonish.ApplyToolDefaults#1"
 #define ROUTE_SET_SHOW_ALL         "Protonish.SetShowAllPlugins#1"
+#define ROUTE_DISMISS_FIXES        "Protonish.DismissFixes#1"
+#define ROUTE_DISMISS_MARK         "Protonish.DismissMark#1"
+#define ROUTE_SET_FIX_NOTICES      "Protonish.SetFixNotices#1"
 #define ROUTE_GET_PLUGINS          "Protonish.GetPlugins#1"
+#define ROUTE_PLUGIN_LAUNCH        "Protonish.PluginLaunch#1"
+#define ROUTE_PLUGIN_LAUNCH_PICK   "Protonish.PluginLaunchPick#1"
+#define ROUTE_PLUGIN_PRESENT       "Protonish.PluginPresent#1"
 
 // Mangled RTTI names of the message types. A client that builds the CompatManager
 // page compiles these without registering the service, so the vtables are there to
@@ -368,6 +375,47 @@ static int prefix_state(uintptr_t request, uintptr_t response) {
     return answer_json(response, appid, json);
 }
 
+// answer_json for strings longer than STATE_JSON_MAX.
+static int answer_long_json(uintptr_t response, const char *what, char *json) {
+    size_t len = strlen(json);
+    uint8_t *body = malloc(len + 16);
+    int result = RESULT_FAIL;
+    if (body) {
+        np_pb_t w = { body, len + 16, 0, 1 };
+        pb_string(&w, RESP_DEFAULT, json);
+        if (w.ok && np_webui_parse_into(response, body, (uint32_t)w.len)) result = RESULT_OK;
+        else NP_ERR("compatsvc: the client rejected the %zu byte %s", len, what);
+    }
+    free(body);
+    free(json);
+    return result;
+}
+
+static int plugin_launch(uintptr_t request, uintptr_t response) {
+    uint32_t appid = request_appid(request);
+    char *json = np_pluginlaunch_json(appid);
+    if (!json) return RESULT_FAIL;
+    NP_DBG("compatsvc: app %u launch choices %s", appid, json);
+    return answer_long_json(response, "launch choices", json);
+}
+
+static int plugin_present(uintptr_t request, uintptr_t response) {
+    uint32_t appid = request_appid(request);
+    char *json = np_pluginlaunch_present_json(appid);
+    if (!json) return RESULT_FAIL;
+    NP_DBG("compatsvc: app %u present rows %s", appid, json);
+    return answer_long_json(response, "present rows", json);
+}
+
+static int plugin_launch_pick(uintptr_t request, uintptr_t response) {
+    uint32_t has_bits = *(const uint32_t *)(request + REQ_HAS_BITS_OFF);
+    uint32_t appid    = (has_bits & SPECIFY_HAS_APPID)
+                      ? *(const uint32_t *)(request + SPECIFY_APPID_OFF) : 0;
+    (void)response;
+    return np_pluginlaunch_pick(appid, string_field(request + SPECIFY_TOOL_NAME_OFF))
+        ? RESULT_OK : RESULT_FAIL;
+}
+
 static int get_plugins(uintptr_t request, uintptr_t response) {
     (void)request;
     const char *tools[NP_WEBPATCH_BUILDS_MAX], *builds[NP_WEBPATCH_BUILDS_MAX];
@@ -380,18 +428,7 @@ static int get_plugins(uintptr_t request, uintptr_t response) {
         NP_ERR("compatsvc: the plugin list could not be read");
         return RESULT_FAIL;
     }
-    size_t len = strlen(json);
-    uint8_t *body = malloc(len + 16);
-    int result = RESULT_FAIL;
-    if (body) {
-        np_pb_t w = { body, len + 16, 0, 1 };
-        pb_string(&w, RESP_DEFAULT, json);
-        if (w.ok && np_webui_parse_into(response, body, (uint32_t)w.len)) result = RESULT_OK;
-        else NP_ERR("compatsvc: the client rejected the %zu byte plugin list", len);
-    }
-    free(body);
-    free(json);
-    return result;
+    return answer_long_json(response, "plugin list", json);
 }
 
 // Runs argv with nothing of Steam's environment, so neither the insert nor Steam's own
@@ -546,24 +583,122 @@ static int apply_tool_defaults(uintptr_t request, uintptr_t response) {
     return done > 0 ? RESULT_OK : done < 0 ? NP_COMPATSVC_PARTLY_APPLIED : RESULT_FAIL;
 }
 
+static int set_flag(const char *home, const char *file, int on) {
+    char path[PATH_MAX];
+    np_support_path(path, sizeof path, home, file);
+    if (on) {
+        int fd = open(path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (fd < 0) return 0;
+        close(fd);
+        return 1;
+    }
+    return unlink(path) == 0 || errno == ENOENT;
+}
+
 static int set_show_all(uintptr_t request, uintptr_t response) {
     uint32_t has_bits = *(const uint32_t *)(request + REQ_HAS_BITS_OFF);
     uint32_t on       = (has_bits & SPECIFY_HAS_APPID)
                       ? *(const uint32_t *)(request + SPECIFY_APPID_OFF) : 0;
     const char *home  = np_home_dir();
-    char path[PATH_MAX];
     (void)response;
-    if (!home) return RESULT_FAIL;
-    np_support_path(path, sizeof path, home, NP_SHOW_ALL_PLUGINS_FILE);
-    if (on) {
-        int fd = open(path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
-        if (fd < 0) return RESULT_FAIL;
-        close(fd);
-    } else if (unlink(path) != 0 && errno != ENOENT) {
-        return RESULT_FAIL;
-    }
+    if (!home || !set_flag(home, NP_SHOW_ALL_PLUGINS_FILE, on != 0)) return RESULT_FAIL;
     NP_LOG("compatsvc: plugins made for other games are %s", on ? "shown" : "hidden");
     return RESULT_OK;
+}
+
+static int plugin_key_ok(const char *k, size_t n) {
+    if (n <= 10 || n >= 192 || strncmp(k, "NOTPROTON_", 10) != 0) return 0;
+    for (size_t i = 10; i < n; i++)
+        if (!((k[i] >= 'A' && k[i] <= 'Z') || (k[i] >= '0' && k[i] <= '9') || k[i] == '_')) return 0;
+    return 1;
+}
+
+// Settings reuses appid for this: 1 hides the Fixes for This Game alert, 2 hides the needed-fix highlight.
+static int set_fix_notices(uintptr_t request, uintptr_t response) {
+    uint32_t has_bits = *(const uint32_t *)(request + REQ_HAS_BITS_OFF);
+    uint32_t hidden   = (has_bits & SPECIFY_HAS_APPID)
+                      ? *(const uint32_t *)(request + SPECIFY_APPID_OFF) : 0;
+    const char *home  = np_home_dir();
+    (void)response;
+    if (!home || hidden > 3 || !set_flag(home, NP_HIDE_FIX_ALERTS_FILE, hidden & 1)
+        || !set_flag(home, NP_HIDE_FIX_MARKS_FILE, (hidden & 2) != 0))
+        return RESULT_FAIL;
+    NP_LOG("compatsvc: fix alerts %s, fix highlights %s", hidden & 1 ? "off" : "on", hidden & 2 ? "off" : "on");
+    return RESULT_OK;
+}
+
+static int has_line(const char *buf, size_t len, const char *line, size_t n) {
+    for (size_t at = 0; buf && at + n <= len;) {
+        if (memcmp(buf + at, line, n) == 0) return 1;
+        const char *nl = memchr(buf + at, '\n', len - at);
+        if (!nl) break;
+        at = (size_t)(nl - buf) + 1;
+    }
+    return 0;
+}
+
+// Skips lines already saved and stops at the panel's 256 KB read limit.
+static int dismiss_into(uintptr_t request, const char *file) {
+    uint32_t has_bits = *(const uint32_t *)(request + REQ_HAS_BITS_OFF);
+    uint32_t app      = (has_bits & SPECIFY_HAS_APPID)
+                      ? *(const uint32_t *)(request + SPECIFY_APPID_OFF) : 0;
+    const char *keys  = string_field(request + SPECIFY_TOOL_NAME_OFF);
+    const char *home  = np_home_dir();
+    char path[PATH_MAX], line[256], add[8192 * 2];
+    size_t added = 0, had = 0;
+    struct stat st;
+    if (!home || !app || !*keys || strlen(keys) > 8192) return RESULT_FAIL;
+    for (const char *p = keys; *p;) {
+        const char *e = strchr(p, '\n');
+        size_t n = e ? (size_t)(e - p) : strlen(p);
+        if (!plugin_key_ok(p, n)) return RESULT_FAIL;
+        p += n + (e ? 1 : 0);
+    }
+    np_support_path(path, sizeof path, home, file);
+    int fd = open(path, O_RDWR | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) return RESULT_FAIL;
+    char *saved = NULL;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > NP_DISMISSED_MAX
+        || (st.st_size && (!(saved = malloc((size_t)st.st_size))
+                           || pread(fd, saved, (size_t)st.st_size, 0) != st.st_size))) {
+        NP_ERR("compatsvc: %s can't be read back or is over %d bytes, nothing more is saved to it",
+               path, NP_DISMISSED_MAX);
+        free(saved);
+        close(fd);
+        return RESULT_FAIL;
+    }
+    had = (size_t)st.st_size;
+    for (const char *p = keys; *p;) {
+        const char *e = strchr(p, '\n');
+        size_t n = e ? (size_t)(e - p) : strlen(p);
+        int len = snprintf(line, sizeof line, "%u\t%.*s\n", app, (int)n, p);
+        p += n + (e ? 1 : 0);
+        if (has_line(saved, had, line, (size_t)len) || has_line(add, added, line, (size_t)len)) continue;
+        if (added + (size_t)len > sizeof add) break;
+        memcpy(add + added, line, (size_t)len);
+        added += (size_t)len;
+    }
+    free(saved);
+    int ok = !added || (had + added <= NP_DISMISSED_MAX && write(fd, add, added) == (ssize_t)added);
+    close(fd);
+    if (!ok) {
+        NP_ERR("compatsvc: %s for app %u not saved, the file would pass %d bytes or the write failed",
+               file, app, NP_DISMISSED_MAX);
+        return RESULT_FAIL;
+    }
+    if (!added) return RESULT_OK;
+    NP_LOG("compatsvc: %s for app %u dismissed", file, app);
+    return RESULT_OK;
+}
+
+static int dismiss_fixes(uintptr_t request, uintptr_t response) {
+    (void)response;
+    return dismiss_into(request, NP_DISMISSED_FIXES_FILE);
+}
+
+static int dismiss_mark(uintptr_t request, uintptr_t response) {
+    (void)response;
+    return dismiss_into(request, NP_DISMISSED_MARKS_FILE);
 }
 
 static uintptr_t g_state_changed;
@@ -616,6 +751,13 @@ void np_compatsvc_register(const struct mach_header_64 *mh, intptr_t slide,
         || !np_webui_register_route(ROUTE_SET_SHOW_ALL, specify_request, specify_response,
                                     set_show_all))
         NP_WARN("compatsvc: the Settings page cannot save default compatibility settings");
+    if (!np_webui_register_route(ROUTE_DISMISS_FIXES, specify_request, specify_response,
+                                 dismiss_fixes))
+        NP_WARN("compatsvc: dismissing a game's fixes cannot be saved");
+    if (!np_webui_register_route(ROUTE_DISMISS_MARK, specify_request, specify_response, dismiss_mark)
+        || !np_webui_register_route(ROUTE_SET_FIX_NOTICES, specify_request, specify_response,
+                                    set_fix_notices))
+        NP_WARN("compatsvc: fix alerts and highlights cannot be dismissed or turned off");
 
     g_routes = NP_COMPATSVC_READY;
 
@@ -627,6 +769,12 @@ void np_compatsvc_register(const struct mach_header_64 *mh, intptr_t slide,
         NP_WARN("compatsvc: the Compatibility page cannot rebuild prefixes");
     if (!np_webui_register_route(ROUTE_GET_PLUGINS, request, response, get_plugins))
         NP_WARN("compatsvc: the Compatibility page shows the plugins Steam started with");
+    if (!np_webui_register_route(ROUTE_PLUGIN_LAUNCH, request, response, plugin_launch)
+        || !np_webui_register_route(ROUTE_PLUGIN_LAUNCH_PICK, specify_request, specify_response,
+                                    plugin_launch_pick))
+        NP_WARN("compatsvc: plugins can't offer launch choices for shortcuts");
+    if (!np_webui_register_route(ROUTE_PLUGIN_PRESENT, request, response, plugin_present))
+        NP_WARN("compatsvc: plugin rows that need a file stay hidden");
 
     uintptr_t notification = np_rtti_vptr(mh, slide, text_base, text_size,
                                           TYPE_STATE_CHANGED);

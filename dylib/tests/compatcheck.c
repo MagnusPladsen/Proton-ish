@@ -34,12 +34,14 @@ int np_log_first_hit(const void *anchor, unsigned long tag) {
     return 1;
 }
 
+static const char *home_override;
+
 const char *np_home_dir(void) {
     if (atomic_fetch_add(&home_calls, 1) == 0) {
         usleep(50000);
         atomic_store(&home_ready, 1);
     }
-    return "/nonexistent";
+    return home_override ? home_override : "/nonexistent";
 }
 
 static uintptr_t stub_text, stub_vptr;
@@ -618,6 +620,38 @@ static void put_file(const char *path, const char *text) {
     fclose(f);
 }
 
+static void native_tool_cases(void) {
+    static const char home[] = "out/compatcheck-native-home";
+
+    if (system("rm -rf out/compatcheck-native-home && mkdir -p "
+               "'out/compatcheck-native-home/Library/Application Support/Steam'") != 0) {
+        check(0, "the native tool fixture can be made");
+        return;
+    }
+    home_override = home;
+    g_tool_list_present = 0;
+    g_tool_count = 0;
+
+    check(np_compat_ensure_tool_manifest() == 0, "the manifest pass succeeds with no tool list");
+
+    char p[640];
+    snprintf(p, sizeof(p), "%s/Library/Application Support/Steam/compatibilitytools.d/np-native/run", home);
+    check(access(p, X_OK) == 0, "and installs the native tool's shim anyway, executable");
+
+    snprintf(p, sizeof(p),
+             "%s/Library/Application Support/Steam/compatibilitytools.d/np-native/compatibilitytool.vdf", home);
+    FILE *f = fopen(p, "r");
+    char vdf[1024] = "";
+    if (f) { vdf[fread(vdf, 1, sizeof(vdf) - 1, f)] = 0; fclose(f); }
+    check(strstr(vdf, "\"from_oslist\" \"macos\"") != NULL,
+          "declaring macos, which is what puts it on a mac build's dropdown");
+
+    snprintf(p, sizeof(p), "%s/Library/Application Support/Steam/compatibilitytools.d/np-native/build", home);
+    check(access(p, F_OK) != 0, "and no build file, so it is never adopted as a runner");
+
+    home_override = NULL;
+}
+
 static void adopted_tool_cases(void) {
     static const char list[] = "out/compatcheck-adopt-list";
     static const char root[] = "out/compatcheck-adopt";
@@ -633,6 +667,7 @@ static void adopted_tool_cases(void) {
         { "nonl",           "26.3.0.39832",            NULL,        1 },
         { "crlf",           "26.3.0.39832\r\n",        NULL,        1 },
         { "arcfexn",        "27.0.0.40921-fex\n",      "rosetta",   1 },
+        { "np-native",      NULL,                      "native\n",  1 },
     };
     if (system("rm -rf out/compatcheck-adopt") != 0 || mkdir(root, 0755) != 0) {
         check(0, "the adopted tool fixture can be made");
@@ -661,13 +696,6 @@ static void adopted_tool_cases(void) {
     check(np_compat_load_tool_list(list, root) == 2, "the adopted tool list loads");
     check(np_compat_adopt_tools(root) == 4,
           "only a tool with a compatibilitytool.vdf and a build file naming a listed build is adopted");
-    check(np_compat_runs_tool("'/t/compatibilitytools.d/arc/.'/run waitforexitandrun  '/g/game.exe'"),
-          "an adopted tool's launch gets the shell, so its launch options apply");
-    check(!np_compat_runs_tool("'/t/compatibilitytools.d/arcx/.'/run waitforexitandrun  '/g/game.exe'"),
-          "a folder that only starts with an adopted tool's name is not that tool");
-    check(!np_compat_runs_tool("'/t/compatibilitytools.d/stray/.'/run waitforexitandrun  '/g/game.exe'"),
-          "a folder that was not adopted is not a tool launch");
-
     const char *names[8], *builds[8], *archs[8];
     size_t n = np_compat_tool_builds(names, builds, archs, 8);
     check(n == 6 && strcmp(names[0], "protonish") == 0 && strcmp(names[1], "protonish-26.3") == 0,
@@ -688,6 +716,11 @@ static void adopted_tool_cases(void) {
     check(arcfexr, "a flavor file is honoured the way the run script reads it");
     check(!unread, "a build file the run script's read would come up empty on is not adopted");
     check(arcfexn, "a flavor file the run script's read would come up empty on is ignored");
+
+    const char *fnames[16], *flavors[16];
+    size_t fn = np_compat_tool_flavors(fnames, flavors, 16);
+    check(fn > 0 && strcmp(fnames[fn - 1], "np-native") == 0 && strcmp(flavors[fn - 1], "native") == 0,
+          "the panel learns the native tool's flavor");
 
     const char *fex[4] = { NULL, NULL, NULL, NULL };
     check(np_compat_fex_tools(fex, 4) == 3 && strcmp(fex[0], "protonish") == 0
@@ -714,14 +747,19 @@ static void tool_launch_cases(void) {
         "'/tools/compatibilitytools.d/protonish-fex-rosetta/.'/run run ",
         "'/tools/compatibilitytools.d/protonish'/run waitforexitandrun  '/g/game.exe'",
         "'/Volumes/Ext/Steam/compatibilitytools.d/protonish/.'/run waitforexitandrun '/g/game.exe'",
+        "'/tools/compatibilitytools.d/proton-other/.'/run waitforexitandrun '/g/game.exe'",
+        "WINEMSYNC=1 '/tools/compatibilitytools.d/fexmac/.'/run waitforexitandrun '/g/hl2.sh' -game hl2",
+        "'/tools/compatibilitytools.d/protonish'/other '/g/game.exe'",
+        "'/tools/compatibilitytools.d/native/.'/native_run",
     };
     static const char *native[] = {
         "'/g/Game.app' -windowed",
         "'/g/Game.app/Contents/MacOS/Game'",
-        "'/tools/compatibilitytools.d/proton-other/.'/run waitforexitandrun '/g/game.exe'",
         "'/tools/compatibilitytools.d/protonish/Game' -x",
         "'/tools/compatibilitytools.d/protonish/sub/.'/run waitforexitandrun '/g/game.exe'",
-        "'/tools/compatibilitytools.d/protonish'/other '/g/game.exe'",
+        "'/tools/compatibilitytools.d/.'/run waitforexitandrun '/g/game.exe'",
+        "'/tools/compatibilitytools.d/fexmac/.'/ '/g/game.exe'",
+        "'/g/compatibilitytools.d/Game.app'",
         "",
     };
     for (size_t i = 0; i < sizeof(tool) / sizeof(tool[0]); i++)
@@ -729,6 +767,44 @@ static void tool_launch_cases(void) {
     for (size_t i = 0; i < sizeof(native) / sizeof(native[0]); i++)
         check(!np_compat_runs_tool(native[i]), native[i]);
     check(!np_compat_runs_tool(NULL), "no command line is no tool launch");
+}
+
+static uint8_t *g_app_tool;
+
+static void *stub_tool_for_app(void *mgr, uint32_t appid) {
+    (void)mgr;
+    return appid == 7 ? g_app_tool : NULL;
+}
+
+static void app_tool_cases(void) {
+    static const struct { const char *dir; int want; } dirs[] = {
+        { "/t/compatibilitytools.d/protonish", 1 },
+        { "/t/compatibilitytools.d/fexmac", 1 },
+        { "/t/compatibilitytools.d/np-native/", 1 },
+        { "/t/compatibilitytools.d/proton-other/.", 1 },
+        { "/t/steamapps/common/Proton 9.0", 0 },
+        { "/t/compatibilitytools.d/fexmac/sub", 0 },
+        { "/t/compatibilitytools.d/", 0 },
+        { NULL, 0 },
+    };
+    void *saved = g_manager;
+    g_manager = build_manager(1, -1);
+    g_app_tool = entries;
+    np_compat_set_find_tool_fn((uintptr_t)stub_tool_for_app);
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        *(const char **)(entries + np_compat_tool_off(COMPAT_TOOL_INSTALL_OFF)) = dirs[i].dir;
+        check(np_compat_app_runs_any_tool(7) == dirs[i].want, dirs[i].dir ? dirs[i].dir : "no install folder");
+        if (dirs[i].dir) {
+            char cmd[256];
+            size_t len = strlen(dirs[i].dir);
+            while (len && (dirs[i].dir[len - 1] == '/' || dirs[i].dir[len - 1] == '.')) len--;
+            snprintf(cmd, sizeof cmd, "'%.*s/.'/run waitforexitandrun '/g/game.exe'", (int)len, dirs[i].dir);
+            check(np_compat_runs_tool(cmd) == dirs[i].want, "its launch gets the shell exactly when its arguments are doubled");
+        }
+    }
+    check(!np_compat_app_runs_any_tool(8), "an app with no tool has nothing doubled");
+    np_compat_set_find_tool_fn(0);
+    g_manager = saved;
 }
 
 static int put(const char *dir, const char *name, const char *text) {
@@ -1243,7 +1319,9 @@ int main(void) {
     registration_cases();
     tool_list_cases();
     adopted_tool_cases();
+    native_tool_cases();
     tool_launch_cases();
+    app_tool_cases();
     stale_tool_cases();
     runtime_file_cases();
     default_tool_cases();
