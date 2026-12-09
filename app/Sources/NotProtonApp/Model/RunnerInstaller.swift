@@ -167,10 +167,17 @@ enum RunnerInstaller {
             })
             let folder = library.compatdata.appending(path: SupportPaths.prefixTemplateFolder)
             do {
-                let parent = open(library.compatdata.path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                let compatdata = library.compatdata.path(percentEncoded: false)
+                let parent = open(compatdata, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
                 guard parent >= 0 else {
-                    if errno == ENOENT { continue }
-                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    let code = errno
+                    if code == ENOENT { continue }
+                    // A relocated compatdata tree is outside this cleanup's ownership.
+                    // Inspect the link itself, and preserve errors for ordinary files and directories.
+                    var entry = stat()
+                    if (code == ENOTDIR || code == ELOOP),
+                        lstat(compatdata, &entry) == 0, entry.st_mode & S_IFMT == S_IFLNK { continue }
+                    throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
                 }
                 defer { close(parent) }
                 var cacheInfo = stat()
