@@ -262,7 +262,8 @@ final class SystemStatus {
             defer { lock.release() }
             try await requireUnblockedContent()
             let changed = try await Task.detached(priority: .userInitiated) {
-                try RunnerInstaller.removeClone(forBuild: build)
+                // perform refreshes storage after the removal and reports cache failures there.
+                try RunnerInstaller.removeClone(forBuild: build, libraries: [])
             }.value
             let removed = String(localized: "Removed build \(SupportedRunners.displayVersion(forID: build)).")
             return changed && SteamBundle.isRunning ? "\(removed) \(Self.toolsRestartHint)" : removed

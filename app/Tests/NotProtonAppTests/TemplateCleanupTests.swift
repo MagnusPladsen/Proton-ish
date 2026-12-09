@@ -32,6 +32,43 @@ struct TemplateCleanupTests {
         }
     }
 
+    @MainActor
+    @Test("Remove and refresh leave relocated compatdata alone, including dangling links")
+    func skipsRelocatedCompatdata() async throws {
+        let layout = try Layout()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: layout.root) }
+        let relocated = layout.root.appending(path: "relocated")
+        try fm.moveItem(at: layout.library.compatdata, to: relocated)
+        try fm.createSymbolicLink(at: layout.library.compatdata, withDestinationURL: relocated)
+        try layout.removeBuild()
+        let status = SystemStatus()
+        func refresh() async {
+            await status.refreshRunnerStorage(runners: layout.runners, libraries: [layout.library],
+                acquireInstallationLock: {
+                    try DeploymentContent.acquireInstallationLock(in: layout.root, steamFolder: nil)
+                })
+        }
+        await refresh()
+        #expect(status.templateCleanupFailure == nil)
+        #expect(fm.fileExists(atPath: layout.template.path))
+        #expect(!fm.fileExists(atPath: layout.lock.path))
+        #expect(!fm.fileExists(atPath: SupportPaths.runnerRoot(forBuild: "1.2.3.4567", runners: layout.runners).path))
+        try fm.moveItem(at: relocated, to: layout.root.appending(path: "offline"))
+        await refresh()
+        #expect(status.templateCleanupFailure == nil)
+        #expect(!fm.fileExists(atPath: relocated.path))
+    }
+
+    @Test("A regular file in place of compatdata remains a cleanup error")
+    func reportsMalformedCompatdata() throws {
+        let layout = try Layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        try FileManager.default.removeItem(at: layout.library.compatdata)
+        try Data().write(to: layout.library.compatdata)
+        #expect(RunnerInstaller.removePrefixTemplates(keeping: [], libraries: [layout.library]).count == 1)
+    }
+
     @Test("A linked template root cannot delete the directory it points at")
     func refusesLinkedRoot() throws {
         let layout = try Layout()
