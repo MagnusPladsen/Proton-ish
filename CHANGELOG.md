@@ -133,3 +133,4 @@ on [Releases](https://github.com/MagnusPladsen/Proton-ish/releases).
 - 2026-12-04: highball-db 5a7bf0f: Highball's fixes and per-game data as of this release.
 - 2026-12-05: highball-db a2a71d5: Highball's fixes and per-game data as of this release.
 - 2026-12-07: NotProton 1.3.0 merged: Windows DLL plugins for FEX CrossOver, a plugin host for binary patches, broken plugins listed on Steam's Compatibility page, plugin launch choices and game fix notices, a fix for Remote Play and Steam Input virtual controllers, and a fuller reset of Steam's macOS permissions after it is re-signed.
+- 2026-12-09: NotProton 465b2d7 merged (see the release notes for the upstream changes).
