@@ -1,13 +1,13 @@
 {
-  "originHash" : "56228f65d360f0cca60fc406047778da46d8d2552bdb68a00120c71f289b04a5",
+  "originHash" : "ac1fcbedaa0ad59bd795c51aa95ac8d639cdface529cbd88afd2d0c4df47d590",
   "pins" : [
     {
       "identity" : "highball",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/gauthierpiarrette/highball",
       "state" : {
-        "revision" : "e6af147cf666b1f8bef5090a783df8098def56bb",
-        "version" : "0.10.29"
+        "revision" : "b5f46fd4404072fa5dc91faa22b76b3a4cea5a39",
+        "version" : "0.10.31"
       }
     },
     {
