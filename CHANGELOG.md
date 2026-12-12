@@ -137,3 +137,4 @@ on [Releases](https://github.com/MagnusPladsen/Proton-ish/releases).
 - 2026-12-09: highball-db fdd8fdb: Highball's fixes and per-game data as of this release.
 - 2026-12-09: Skip automatic prefix template cleanup when `steamapps/compatdata` is a symlink, and report Remove build accurately without failing on template cleanup errors.
 - 2026-12-11: HighballKit 0.10.31, highball-db 8b028cf: Highball's fixes and per-game data as of this release.
+- 2026-12-12: highball-db f224eb4: Highball's fixes and per-game data as of this release.
