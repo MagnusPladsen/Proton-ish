@@ -17,7 +17,7 @@ static void check(int ok, const char *what) {
 static int valid(uint32_t runner, const char *line) {
     const char *eq = strchr(line, '=');
     int i = setting_index(runner, line, (size_t)(eq - line));
-    return i >= 0 && valid_value((size_t)i, runner, eq + 1, strlen(eq + 1));
+    return i >= 0 && valid_value((size_t)i, eq + 1, strlen(eq + 1));
 }
 
 static char g_dir[PATH_MAX];
@@ -74,17 +74,20 @@ static void valid_cases(void) {
     check(valid(NP_DEFAULTS_ROSETTA, "MTL_HUD_ENABLED=1") && valid(NP_DEFAULTS_FEX, "MTL_HUD_ENABLED=0"),
           "both runners take a shared row");
     check(valid(NP_DEFAULTS_ROSETTA, "CX_GRAPHICS_BACKEND=d3dmetal") &&
-          !valid(NP_DEFAULTS_FEX, "CX_GRAPHICS_BACKEND=d3dmetal"),
-          "only Rosetta takes D3DMetal");
+          valid(NP_DEFAULTS_FEX, "CX_GRAPHICS_BACKEND=d3dmetal") &&
+          valid(NP_DEFAULTS_FEX, "D3DM_ENABLE_METALFX=1"),
+          "both runners take D3DMetal, the run script drops it where the runner has none");
     check(valid(NP_DEFAULTS_FEX, "CX_GRAPHICS_BACKEND=dxvk") &&
           !valid(NP_DEFAULTS_ROSETTA, "CX_GRAPHICS_BACKEND=auto") &&
           !valid(NP_DEFAULTS_ROSETTA, "CX_GRAPHICS_BACKEND=vulkan"),
           "Automatic and unknown backends are not saved");
     check(!valid(NP_DEFAULTS_FEX, "ROSETTA_ADVERTISE_AVX=1") &&
-          !valid(NP_DEFAULTS_FEX, "D3DM_ENABLE_METALFX=1") &&
           !valid(NP_DEFAULTS_ROSETTA, "FEX_X87REDUCEDPRECISION=1") &&
           valid(NP_DEFAULTS_FEX, "FEX_X87REDUCEDPRECISION=0"),
           "runner-only rows stay with their runner");
+    check(valid(NP_DEFAULTS_FEX, "CX_X86_EMULATOR=crossarch") && valid(NP_DEFAULTS_FEX, "CX_X86_EMULATOR=fex") &&
+          !valid(NP_DEFAULTS_FEX, "CX_X86_EMULATOR=auto") && !valid(NP_DEFAULTS_ROSETTA, "CX_X86_EMULATOR=fex"),
+          "only FEX saves an emulator, and Automatic is not saved");
     check(!valid(NP_DEFAULTS_ROSETTA, "WINEMSYNC=") && !valid(NP_DEFAULTS_ROSETTA, "WINEMSYNC=2") &&
           !valid(NP_DEFAULTS_ROSETTA, "WINEMSYNC=10"),
           "a row takes only 0 or 1");
@@ -322,8 +325,6 @@ static void print_settings(void) {
                g_settings[i].runners & FEX ? " fex" : "");
         printf("values %s", g_settings[i].key);
         for (const char *const *v = g_settings[i].values; *v; v++) printf(" %s", *v);
-        printf("\nrosetta-values %s", g_settings[i].key);
-        for (const char *const *v = g_settings[i].rosetta_values; v && *v; v++) printf(" %s", *v);
         printf("\n");
     }
 }
