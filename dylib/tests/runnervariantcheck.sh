@@ -728,7 +728,7 @@ ok "a Rosetta prefix gets the x86_64 copy" \
 
 echo "== a prefix on another drive clones from that drive's copy"
 stage_on() {
-  NOTPROTON_RUNNER_VARIANT="$1" HOME="$work" np_support="$work" np_build="26.3" \
+  NOTPROTON_RUNNER_VARIANT="$1" HOME="$work" np_support="$work" np_runtime=crossover np_build="26.3" \
     np_flavor="${3:-rosetta}" log="$work/log" PATH="$PATH" WINEPREFIX="$2" \
     STEAM_COMPAT_DATA_PATH="$work/compatdata/1" NP_TEST_OTHER="${NP_TEST_OTHER-1}" \
     sh -c 'same_volume() { [ -z "$NP_TEST_OTHER" ]; }; volume_clones() { :; }
