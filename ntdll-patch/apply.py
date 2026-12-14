@@ -44,6 +44,10 @@ PAYLOAD_BY_CLEAN_SHA = {
     "2d9e886c6ab50df2846a589cfd3595ab5e267e293efbc03decbbd7d30ffd0a6b": "detour32-hb-r31.bin",
     "0c93a896a420ffee6d34b13b536f93dd523e6ba60fa351c9728fe4f03299829a": "detour2-hb-r31.bin",
     "a022a75b75e26f5613a22646ceadf6f6c4fa54b1f67dd5d312f82412602f72a7": "detour32-hb-r31.bin",
+    "a910e61998ae456005117d8201967fb56c4a4623ffaf1953802aab8cdf792d6f": "detour2-fex-41428.bin",
+    "422e47e406eb9e63fb7354f442bc01245a0dbeb3b3c9edf30844401647105ab8": "detour32-41428.bin",
+    "a410b950a4c717beb2b27165b616fef044770497677b885c7a76cd9d08b29707": "detour32-fex-41428.bin",
+    "391bf63aeda97627849edc9df06e53cd569180370d45985f66ceb57668e5f44d": "detour64-fex-41428.bin",
 }
 
 KNOWN_MACHINES = (0x8664, 0x14c, 0xaa64)

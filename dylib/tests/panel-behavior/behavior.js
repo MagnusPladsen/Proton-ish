@@ -368,8 +368,9 @@ for (const form of Object.keys(FORMS)) {
   {
     const { render: PF } = panel(emit, form, undefined, { fexTools: ['protonish-fex'] });
     const fo = sections(walk(PF({ details: details('', { strCompatToolName: 'protonish-fex' }) })));
-    t.ok(fo.indexOf('FEX') > fo.indexOf('Controllers') && fo.indexOf('Miscellaneous') === fo.indexOf('FEX') + 1 &&
-         fo.indexOf('Miscellaneous') === fo.indexOf('Launch') - 1, `under FEX it comes after the FEX section (${fo})`);
+    t.ok(fo.indexOf('CPU') >= 0 && fo.indexOf('Graphics') === fo.indexOf('CPU') + 1 &&
+         fo.indexOf('Miscellaneous') === fo.indexOf('Controllers') + 1 &&
+         fo.indexOf('Miscellaneous') === fo.indexOf('Launch') - 1, `under FEX, CPU Emulation sits right above Graphics (${fo})`);
   }
   t.ok(gm('').props.checked === false && gm('NOTPROTON_GAME_MODE=0').props.checked === true, 'the Game Mode row reads the opt-out');
   written.length = 0;
@@ -731,6 +732,17 @@ for (const form of Object.keys(FORMS)) {
     t.ok(rline('', 'Nice to have', "This fix isn't needed to run the game, but may fix issues with it: Videos show."),
          'a fix that only improves the game says so in the banner\'s words');
     t.ok(!rline('', 'For another game', rneed + '.'), 'one for another game says nothing');
+    {
+      // Proton-ish's own text stays English in French, so only the plugin's reasons change.
+      const TR = REC.map(f => f.k === 'NOTPROTON_R1' ? { ...f, tr: { fr: { nf: { 287700: 'Il plante sur l’écran titre.' } } } }
+        : f.k === 'NOTPROTON_NICE' ? { ...f, tr: { fr: { im: { 287700: 'Les vidéos s’affichent.' } } } } : f);
+      const fglobals = { ...rglobals, document: { documentElement: { lang: 'french' } }, MSCXLive: { ...live, f: TR } };
+      const { render: PF } = panel(emit, form, fglobals);
+      const fx = walk(PF({ details: details('') })).find(x => x.type === 'Section' && x.props.label === 'Fixes for This Game');
+      t.ok(rtext(fx).includes('Il plante sur l’écran titre.') && rtext(fx).includes('Les vidéos s’affichent.')
+           && !rtext(fx).includes('It crashes at the title.'),
+           'a translated reason replaces the plugin\'s own, matched by game');
+    }
     t.ok(!rtag('NOTPROTON_R1=1 %command%', 'Fix one') && !rwhy('NOTPROTON_R1=1 %command%', 'Fix one'),
          'the mark goes once the fix is on');
     rwritten.length = 0;

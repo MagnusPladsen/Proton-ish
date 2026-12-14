@@ -282,7 +282,7 @@ void np_webpatch_set_builds(const np_webpatch_build_t *builds, size_t count) {
     if (count > NP_WEBPATCH_BUILDS_MAX) count = NP_WEBPATCH_BUILDS_MAX;
     size_t size = 3;
     for (size_t i = 0; builds && i < count; i++)
-        size += 64 + strlen(builds[i].tool ? builds[i].tool : "") + strlen(builds[i].build ? builds[i].build : "")
+        size += 72 + strlen(builds[i].tool ? builds[i].tool : "") + strlen(builds[i].build ? builds[i].build : "")
               + strlen(builds[i].label ? builds[i].label : "")
               + (builds[i].override ? 3 * strlen(builds[i].override) + 8 : 4);
     np_js_t j = js_alloc(size);
@@ -302,7 +302,8 @@ void np_webpatch_set_builds(const np_webpatch_build_t *builds, size_t count) {
         js_puts(&j, b->label);
         js_puts(&j, "\",override:");
         js_settings(&j, b->override);
-        js_puts(&j, "}");
+        if (b->d3dmetal) js_puts(&j, ",dm:1");
+        js_puts(&j, b->crossarch ? ",xa:1}" : "}");
     }
     js_put(&j, "]", 1);
     if (!j.ok) NP_WARN("webpatch: the CrossOver builds do not fit the page, it shows none");
@@ -389,7 +390,8 @@ typedef struct { np_conf_rec_t *list; int count; np_refused_t *why; } feat_ctx_t
 static const char *feat_take(const np_conf_rec_t *rec, void *ctx, const char **detail) {
     feat_ctx_t *fc = ctx;
     (void)detail;
-    fc->list[fc->count++] = *rec;
+    if (!np_conf_rec_copy(&fc->list[fc->count], rec)) return NP_CONF_NO_MEMORY;
+    fc->count++;
     return NULL;
 }
 
@@ -410,6 +412,19 @@ static int feat_load(const char *home, np_conf_rec_t *list, np_refused_t *why) {
     if (snprintf(dir, sizeof(dir), "%s/" NP_FEAT_DIR, home) >= (int)sizeof(dir)) return 0;
     np_conf_read_dir(dir, NULL, NP_CONF_PLUGIN, &sink, &fc);
     return fc.count;
+}
+
+// A skipped translation leaves the conf's own text.
+static void feat_tr_refused(const char *scope, const char *code, const char *detail, void *ctx) {
+    (void)ctx;
+    NP_WARN("plugins: translation %s skipped, %s%s%s", scope, code, detail ? ":" : "", detail ? detail : "");
+}
+
+static np_conf_tr_t *feat_load_tr(const char *home, int *count) {
+    char dir[2048];
+    *count = 0;
+    if (snprintf(dir, sizeof(dir), "%s/" NP_FEAT_DIR, home) >= (int)sizeof(dir)) return NULL;
+    return np_conf_read_tr(dir, count, feat_tr_refused, NULL);
 }
 
 static _Thread_local int g_feat_ready_done;
@@ -603,6 +618,63 @@ static int feat_put_list(np_out_t *o, const char *key, const np_conf_rec_t *rec,
     return feat_put_lists(o, key, rec, field, NULL);
 }
 
+// im:{"287700":"..."}, each reason keyed by the game it's for.
+static int feat_put_reasons(np_out_t *o, const np_conf_rec_t *t, const char *field, const char *key) {
+    const char *n, *v;
+    int it = 0, c = 0;
+    if (!out_put(o, key, strlen(key))) return 0;
+    while (np_conf_next(t, &it, &n, &v)) {
+        const char *why = strchr(v, ' ');
+        if (strcmp(n, field) != 0) continue;
+        if ((c++ && !out_put(o, ",", 1)) || !out_jsstrn(o, v, (size_t)(why - v)) || !out_put(o, ":", 1)) return 0;
+        while (*why == ' ') why++;
+        if (!out_jsstr(o, why)) return 0;
+    }
+    return out_put(o, "}", 1);
+}
+
+// tr:{"zh-hans":{l:"...",ch:{<value>:"..."}}}. The panel picks the language.
+static int feat_put_tr(np_out_t *o, const np_conf_rec_t *rec, const np_conf_tr_t *tr, int ntr) {
+    static const char *const text[][2] = {
+        { "label", "l:" }, { "description", "d:" }, { "group", "gr:" }, { "suffix", "sf:" }
+    };
+    int langs = 0;
+    for (int i = 0; i < ntr; i++) {
+        const np_conf_rec_t *t = &tr[i].rec;
+        const char *n, *v, *open = langs ? "," : ",tr:{";
+        int it = 0, put = 0;
+        if (strcmp(t->id, rec->id) != 0) continue;
+        langs++;
+        if (!out_put(o, open, strlen(open)) || !out_jsstr(o, tr[i].lang) || !out_put(o, ":{", 2)) return 0;
+        for (size_t k = 0; k < sizeof(text) / sizeof(text[0]); k++) {
+            if (!(v = np_conf_get(t, text[k][0]))) continue;
+            if ((put++ && !out_put(o, ",", 1)) || !out_put(o, text[k][1], strlen(text[k][1]))
+                || !out_jsstr(o, v)) return 0;
+        }
+        if (np_conf_get(t, "description_on")
+            && ((put++ && !out_put(o, ",", 1)) || !feat_put_list(o, "dn:[", t, "description_on"))) return 0;
+        if (np_conf_get(t, "choice")) {
+            int c = 0;
+            if ((put++ && !out_put(o, ",", 1)) || !out_put(o, "ch:{", 4)) return 0;
+            while (np_conf_next(t, &it, &n, &v)) {
+                const char *lab;
+                size_t vlen;
+                if (strcmp(n, "choice") != 0) continue;
+                vlen = np_conf_choice(v, &lab);
+                if ((c++ && !out_put(o, ",", 1)) || !out_jsstrn(o, v, vlen) || !out_put(o, ":", 1)
+                    || !out_jsstr(o, lab)) return 0;
+            }
+            if (!out_put(o, "}", 1)) return 0;
+        }
+        if (np_conf_get(t, "improves")
+            && ((put++ && !out_put(o, ",", 1)) || !feat_put_reasons(o, t, "improves", "im:{"))) return 0;
+        if (np_conf_get(t, "needed_for")
+            && ((put++ && !out_put(o, ",", 1)) || !feat_put_reasons(o, t, "needed_for", "nf:{"))) return 0;
+        if (!out_put(o, "}", 1)) return 0;
+    }
+    return !langs || out_put(o, "}", 1);
+}
+
 static int feat_put_env(np_out_t *o, const np_conf_rec_t *rec, const char *home) {
     const char *n, *v;
     int it = 0, wrote = 0, ok = 1;
@@ -699,9 +771,11 @@ static int feat_rows(const char *home, char **ready_out, char **rows_out, np_ref
     np_out_t ready = { 0 }, rows = { 0 };
     int n = 0, wrote = 0, ok_all = 0;
 
-    // 4K a record, too much for the stack of a thread Steam owns.
+    // 512 records, too much for the stack of a thread Steam owns.
     if (!(list = calloc(NP_CONF_RECORDS_MAX, sizeof(*list)))) return 0;
     n = feat_load(home, list, why);
+    int ntr;
+    np_conf_tr_t *tr = feat_load_tr(home, &ntr);
     if (!out_put(&ready, "{", 1) || !out_put(&rows, "[", 1)) goto done;
     for (int i = 0; i < n; i++) {
         const np_conf_rec_t *rec = &list[i];
@@ -746,6 +820,7 @@ static int feat_rows(const char *home, char **ready_out, char **rows_out, np_ref
             if (!out_put(&rows, ",gb:", 4) || !out_jsstr(&rows, np_conf_get(rec, "graphics_backends"))) goto done;
         }
         if (!feat_put_list(&rows, ",dn:[", rec, "description_on")) goto done;
+        if (!feat_put_tr(&rows, rec, tr, ntr)) goto done;
         if (!feat_put_env(&rows, rec, home)) goto done;
         if (!feat_put_lists(&rows, ",cw:[", rec, "compatible_with", "tools")) goto done;
         if (!feat_put_list(&rows, ",ap:[", rec, "apps")) goto done;
@@ -763,7 +838,7 @@ static int feat_rows(const char *home, char **ready_out, char **rows_out, np_ref
             if (!out_put(&rows, ",rq:", 4) || !out_jsstr(&rows, resolved)
                 || !out_put(&rows, ar, (size_t)al)) goto done;
         }
-        if (!windll && (np_conf_get(rec, "stage") || np_conf_get(rec, "overrides") || np_conf_get(rec, "patch")
+        if (!windll && (np_conf_get(rec, "stage") || np_conf_get(rec, "stage32") || np_conf_get(rec, "overrides") || np_conf_get(rec, "patch")
              || np_conf_get(rec, "variants") || np_conf_get(rec, "launcher")
              || np_conf_get(rec, "prelaunch") || np_conf_get(rec, "postexit"))
             && !out_put(&rows, ",rn:1", 5)) goto done;
@@ -813,7 +888,8 @@ static int feat_rows(const char *home, char **ready_out, char **rows_out, np_ref
 done:
     free(ready.buf);
     free(rows.buf);
-    free(list);
+    np_conf_recs_free(list, n);
+    np_conf_trs_free(tr, ntr);
     return ok_all;
 }
 
@@ -861,10 +937,10 @@ typedef struct {
     char variant[NP_VAR_STR];
     char src[1024];
     char dst[NP_VAR_STR];
-    // NUL-separated, so any record conf.c admits fits.
-    char builds[NP_CONF_REC_BUF];
-    char removes[NP_CONF_REC_BUF];
-    char apps[NP_CONF_REC_BUF];
+    // NUL-separated, ended by an empty string.
+    char *builds;
+    char *removes;
+    char *apps;
 } np_var_t;
 
 // The graphics backend whose folder a variant replaces, so the Graphics dropdown can offer it.
@@ -937,7 +1013,7 @@ static int var_runner_dir(char *out, size_t size, const char *runners, const cha
 // A directory named for an architecture, such as x86_64-windows, only serves the tool
 // that runs that architecture
 static const char *var_arch_of(const char *dir) {
-    static const char *const known[] = { "x86_64", "aarch64", "i386", "arm64ec" };
+    static const char *const known[] = { "x86_64", "aarch64", "i386" };
     for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++) {
         size_t n = strlen(known[i]);
         if (strncmp(dir, known[i], n) == 0 && (dir[n] == 0 || dir[n] == '-'))
@@ -1089,7 +1165,7 @@ static int var_fits(const np_var_t *v, const char *runner, const char *arch) {
 
 // APFS ignores case, so NTDLL.DLL is ntdll.dll.
 static int var_bridge_path(const char *land, char *hit, size_t size) {
-    static const char *const slots[] = { "x86_64", "i386", "aarch64", "arm64ec" };
+    static const char *const slots[] = { "x86_64", "i386", "aarch64" };
     static const char *const files[] = { "windows/ntdll.dll", "windows/lsteamclient.dll",
                                          "unix/ntdll.so", "unix/lsteamclient.so" };
     char p[256];
@@ -1197,34 +1273,53 @@ static int var_apple_hit(const np_var_t *v, const char *runner, const char *rel,
 
 typedef struct { np_var_t *list; int count; const char *home; np_refused_t *why; } var_ctx_t;
 
+static int var_add(char **list, size_t *len, const char *val) {
+    size_t n = strlen(val) + 1;
+    char *grown = realloc(*list, *len + n + 1);
+    if (!grown) return 0;
+    memcpy(grown + *len, val, n);
+    *len += n;
+    grown[*len] = 0;
+    *list = grown;
+    return 1;
+}
+
+static void var_free(np_var_t *v) {
+    free(v->builds);
+    free(v->removes);
+    free(v->apps);
+}
+
 static const char *var_take(const np_conf_rec_t *rec, void *ctx, const char **detail) {
     var_ctx_t *vc = ctx;
     np_var_t *v = &vc->list[vc->count];
     const char *n, *val;
     size_t nb = 0, nr = 0, na = 0;
-    int it = 0;
+    int it = 0, ok = 1;
 
     memset(v, 0, sizeof(*v));
+    if (!(v->builds = calloc(1, 1)) || !(v->removes = calloc(1, 1)) || !(v->apps = calloc(1, 1))) {
+        var_free(v);
+        return NP_CONF_NO_MEMORY;
+    }
     snprintf(v->name, sizeof(v->name), "%s", rec->id);
-    while (np_conf_next(rec, &it, &n, &val)) {
+    while (ok && np_conf_next(rec, &it, &n, &val)) {
         if (strcmp(n, "label") == 0) snprintf(v->label, sizeof(v->label), "%s", val);
         else if (strcmp(n, "variant") == 0) snprintf(v->variant, sizeof(v->variant), "%s", val);
         else if (strcmp(n, "src") == 0) {
             if (!np_conf_home_path(v->src, sizeof(v->src), vc->home, val)) {
+                var_free(v);
                 *detail = "src";
                 return NP_CONF_BAD_VALUE;
             }
         } else if (strcmp(n, "dst") == 0) snprintf(v->dst, sizeof(v->dst), "%s", val);
-        else if (strcmp(n, "build") == 0) {
-            memcpy(v->builds + nb, val, strlen(val) + 1);
-            nb += strlen(val) + 1;
-        } else if (strcmp(n, "remove") == 0) {
-            memcpy(v->removes + nr, val, strlen(val) + 1);
-            nr += strlen(val) + 1;
-        } else if (strcmp(n, "apps") == 0) {
-            memcpy(v->apps + na, val, strlen(val) + 1);
-            na += strlen(val) + 1;
-        }
+        else if (strcmp(n, "build") == 0) ok = var_add(&v->builds, &nb, val);
+        else if (strcmp(n, "remove") == 0) ok = var_add(&v->removes, &nr, val);
+        else if (strcmp(n, "apps") == 0) ok = var_add(&v->apps, &na, val);
+    }
+    if (!ok) {
+        var_free(v);
+        return NP_CONF_NO_MEMORY;
     }
     if (!*v->label) snprintf(v->label, sizeof(v->label), "%s", v->name);
     if (!*v->variant) snprintf(v->variant, sizeof(v->variant), "%s", v->name);
@@ -1256,7 +1351,7 @@ static char *var_rows(const char *home, const var_tools_t *vt, int quiet, np_ref
     np_out_t rows = { 0 };
     char runners[2048];
     char *ret = NULL;
-    int n, wrote = 0;
+    int n = 0, wrote = 0;
 
     if (!home || !(list = calloc(NP_CONF_RECORDS_MAX, sizeof(*list)))) return NULL;
     n = var_load(home, list, why);
@@ -1320,6 +1415,7 @@ static char *var_rows(const char *home, const var_tools_t *vt, int quiet, np_ref
     ret = out_take(&rows);
 done:
     free(rows.buf);
+    for (int i = 0; i < n; i++) var_free(&list[i]);
     free(list);
     return ret;
 }
@@ -1501,6 +1597,8 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "const r=B.slice(0,c.start)+(e?h+q(e)+\" \"+q(d)+\" %command%\":\"%command%\")+B.slice(c.end);" \
     "SteamClient.Apps.SetAppLaunchOptions(id,r.trim()===\"%command%\"?\"\":r)}}}"
 
+#define NP_PATH_SPLIT "/:(?!(?<=(?:^|[:;\\\\])[A-Za-z]:)[\\\\/])/"
+
 #define NP_CX_PICK \
     "(t,n)=>{const o=t.strLaunchOptions||\"\",mac=(globalThis.MSCXLive?.m||[]).indexOf(n)>=0;" \
     "if(!mac&&" NP_FEX_TOOLS ".indexOf(n)<0||/[<>\\n]|\\$'/.test(o))return;" \
@@ -1508,8 +1606,9 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "fl=(" NP_TOOL_FLAVORS ".find(x=>x[0]===n)||[0,\"\"])[1]," \
     "fr=p=>\"*\"===p.slice(-1)?n.startsWith(p.slice(0,-1))||!!fl&&fl.startsWith(p.slice(0,-1)):p===n||p===fl," \
     "cw=(f,d=0)=>f&&f.cw||f&&f.dep&&d<32&&cw(F.find(x=>x.k===f.dep),d+1)||[\"rosetta\",\"fex\"]," \
+    "dm=!!(" NP_CX_BUILDS ".find(x=>x.id===n)||{}).dm," \
     "M=new Map,gt=k=>M.has(k)?M.get(k):L.g(k)," \
-    "put=(k,x)=>{const c=gt(k).split(\":\").filter(y=>y&&y!==x);c.push(x);M.set(k,c.join(\":\"))};" \
+    "sp=v=>v.split(" NP_PATH_SPLIT "),put=(k,x)=>{const c=sp(gt(k)).filter(y=>y&&y!==x);c.push(x);M.set(k,c.join(\":\"))};" \
     "mac&&F.forEach(f=>{if(f.rn||!cw(f).some(fr))return;const v=L.g(f.k);if(!v)return;" \
     "if(f.ty){const k=f.k.replace(/^NOTPROTON_ENV_/,\"\");k!==f.k&&!L.g(k)&&M.set(k,v);return}" \
     "if(v!==f.on||!(f.rq||(f.ev||[]).length)||f.rq&&f.ar===0)return;f.rq&&put(\"NOTPROTON_PLUGIN_LIBS\",f.rq);" \
@@ -1517,8 +1616,8 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "/_PATH$/.test(k)?put(k,x):M.set(k,x)})});" \
     "const ks=L.k.filter(k=>mac?/^(NOTPROTON_(?!PLUGIN_LIBS$)\\w+|CX_GRAPHICS_BACKEND|MTL_HUD_ENABLED|D3DM_ENABLE_METALFX" \
     "|DXMT_ENABLE_NVEXT|ROSETTA_ADVERTISE_AVX|WINEMSYNC|DXMT_METALFX_SPATIAL_SWAPCHAIN|DXMT_CONFIG" \
-    "|FEX_X87REDUCEDPRECISION)$/.test(k):/^D3DM_[A-Z0-9_]*$/.test(k)||k===\"ROSETTA_ADVERTISE_AVX\"" \
-    "||k===\"CX_GRAPHICS_BACKEND\"&&L.g(k)===\"d3dmetal\");" \
+    "|FEX_X87REDUCEDPRECISION|CX_X86_EMULATOR)$/.test(k):k===\"ROSETTA_ADVERTISE_AVX\"||!dm&&(/^D3DM_[A-Z0-9_]*$/.test(k)" \
+    "||k===\"CX_GRAPHICS_BACKEND\"&&L.g(k)===\"d3dmetal\"));" \
     "(ks.length||M.size)&&L.s(ks.map(k=>[k,\"\"]).concat([...M]),mac?1:0)}"
 
 // The picker refetches after the client's state notification, by which point the mapping
@@ -1544,6 +1643,23 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "(()=>{const l=(globalThis.document?.documentElement?.lang||" \
     "globalThis.navigator?.language||\"\").toLowerCase().replace(/_/g,\"-\");" \
     "return /^(it(-[a-z0-9]+)*|italian)$/.test(l)})()"
+
+// Keep in sync with PluginConf.pick.
+#define NP_WEB_TR \
+    "(tr=>{if(!tr)return;const l=(globalThis.document?.documentElement?.lang||" \
+    "globalThis.navigator?.language||\"\").toLowerCase().replace(/_/g,\"-\")," \
+    "S={schinese:\"zh-hans\",tchinese:\"zh-hant\",japanese:\"ja\",koreana:\"ko\",thai:\"th\"," \
+    "bulgarian:\"bg\",czech:\"cs\",danish:\"da\",german:\"de\",english:\"en\",spanish:\"es\"," \
+    "latam:\"es-419\",greek:\"el\",french:\"fr\",italian:\"it\",indonesian:\"id\",hungarian:\"hu\"," \
+    "dutch:\"nl\",norwegian:\"nb\",polish:\"pl\",portuguese:\"pt\",brazilian:\"pt-br\"," \
+    "romanian:\"ro\",russian:\"ru\",finnish:\"fi\",swedish:\"sv\",turkish:\"tr\",vietnamese:\"vi\"," \
+    "ukrainian:\"uk\",arabic:\"ar\"}," \
+    "t=(S[l]||l).replace(/^zh$/,\"zh-hans\").replace(/^zh-(cn|sg)(?=-|$)/,\"zh-hans\")" \
+    ".replace(/^zh-(tw|hk|mo)(?=-|$)/,\"zh-hant\");" \
+    "for(let p=t;p&&p!==\"zh\";p=p.slice(0,Math.max(p.lastIndexOf(\"-\"),0)))" \
+    "for(const q of[p,p.replace(/^nb(?=-|$)/,\"no\"),p.replace(/^no(?=-|$)/,\"nb\")])" \
+    "if(tr[q]!==undefined)return tr[q];" \
+    "const b=t.split(\"-\")[0];if(b!==\"zh\")for(const k in tr)if(k.split(\"-\")[0]===b)return tr[k]})"
 
 #define NP_WEB_TEXT(EN, ZH, IT) \
     "(" NP_WEB_IS_ZH "?\"" ZH "\":" NP_WEB_IS_IT "?\"" IT "\":\"" EN "\")"
@@ -1707,15 +1823,20 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
 #define NP_CX_SHOW_ALL "(globalThis.MSCXShowAllPlugins?\?(globalThis.MSCXShowAllPlugins=!!" NP_SHOW_ALL "))"
 #define NP_CX_FIX_NOTICES "(globalThis.MSCXFixNotices?\?(globalThis.MSCXFixNotices=" NP_FIX_NOTICES "))"
 
-// FEX runs arm64 Wine, which has no D3DMetal and never runs under Rosetta.
 #define NP_CX_PANEL(RT, BARREL) \
-    "({fex,nd,nx,get:G,saved:readSaved,set:s,clearUnused,head,foot,dflt,dev,tool,app,ours=1,target:X})=>{" \
+    "({fex,d3dm=!fex,xa=0,nd,nx,get:G,saved:readSaved,set:s,clearUnused,head,foot,dflt,dev,tool,app,ours=1,target:X})=>{" \
     "const npZh=" NP_WEB_IS_ZH ",npIt=" NP_WEB_IS_IT ",npL=(en,zh,it)=>npZh?zh:npIt?it:en," \
     "npTool=tool||\"\",npArch=ours?(fex?2:1):3," \
     "npFlav=(" NP_TOOL_FLAVORS ".find(x=>x[0]===npTool)||[0,\"\"])[1]," \
     "npFor=p=>\"*\"===p.slice(-1)?npTool.startsWith(p.slice(0,-1))||!!npFlav&&npFlav.startsWith(p.slice(0,-1))" \
     ":p===npTool||p===npFlav," \
-    "npLv=globalThis.MSCXLive,npFeat0=npLv?npLv.f:" NP_FEATS "," \
+    "npTr=" NP_WEB_TR "," \
+    /* improves and needed_for are "<game> <reason>", and a translation swaps the reason */ \
+    "npRe=(l,m)=>l&&m?l.map(v=>{const a=v.split(\" \")[0];return m[a]===undefined?v:a+\" \"+m[a]}):l," \
+    "npLoc=f=>{const t=npTr(f.tr);if(!t)return f;" \
+    "return{...f,l:t.l??f.l,d:t.d??f.d,gt:t.gr,sf:t.sf??f.sf,dn:t.dn??f.dn,im:npRe(f.im,t.im),nf:npRe(f.nf,t.nf)," \
+    "ch:f.ch&&t.ch?f.ch.map(c=>t.ch[c.v]===undefined?c:{...c,l:t.ch[c.v]}):f.ch}}," \
+    "npLv=globalThis.MSCXLive,npFeat0=(npLv?npLv.f:" NP_FEATS ").map(npLoc)," \
     "npCw=(f,n=0)=>f&&f.cw||f&&f.dep&&n<32&&npCw(npFeat0.find(x=>x.k===f.dep),n+1)||[\"rosetta\",\"fex\"]," \
     "MSCXReady=npLv?npLv.r:" NP_READY ",MSCXFeat=npFeat0.filter(f=>npCw(f).some(npFor)" \
     "&&(!f.ap||!app||" NP_CX_SHOW_ALL "||f.ap.includes(String(app)))" \
@@ -1773,12 +1894,12 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "npK=f=>f.ty&&npOld(npKey(f))||!ours?npKey(f):f.k," \
     "npPt=f=>!f.rn&&!f.ty&&!!(f.rq||(f.ev||[]).length)" \
     "&&(f.ev||[]).every(e=>!npRes(e.slice(0,e.indexOf(\"=\"))))," \
-    "npEq=(n,x)=>/_PATH$/.test(n)?G(n).split(\":\").indexOf(x)>=0:G(n)===x," \
+    "npSp=v=>v.split(" NP_PATH_SPLIT "),npEq=(n,x)=>/_PATH$/.test(n)?npSp(G(n)).indexOf(x)>=0:G(n)===x," \
     "npHas=f=>(!f.rq||G(npLibs).split(\":\").indexOf(f.rq)>=0)" \
     "&&(f.ev||[]).every(e=>npEq(e.slice(0,e.indexOf(\"=\")),e.slice(e.indexOf(\"=\")+1)))," \
     "npOn=f=>npHas(f)||ours&&G(f.k)===f.on," \
     "npPairs=(fs,v)=>{const m=new Map,gt=k=>m.has(k)?m.get(k):G(k)," \
-    "put=(n,x)=>{const c=gt(n).split(\":\").filter(y=>y&&y!==x);v&&c.push(x);m.set(n,c.join(\":\"))};" \
+    "put=(n,x)=>{const c=npSp(gt(n)).filter(y=>y&&y!==x);v&&c.push(x);m.set(n,c.join(\":\"))};" \
     "fs.forEach(f=>{f.rq&&put(npLibs,f.rq);(f.ev||[]).forEach(e=>{const n=e.slice(0,e.indexOf(\"=\"))," \
     "x=e.slice(e.indexOf(\"=\")+1);/_PATH$/.test(n)?put(n,x):m.set(n,v?x:\"\")});ours&&m.set(f.k,\"\")});" \
     "return[...m]}," \
@@ -1854,8 +1975,8 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "bt(br,()=>pk({strTitle:SL(\"#AppProperties_Shortcut_ChooseStartDirectoryDialogTitle\",\"Choose Start Directory\")," \
     "strInitialFile:sd,bChooseDirectory:!0},p=>{const n=p.replace(/\\/+$/,\"\")||\"/\";X.write(ex,n===exd?\"\":n)}),\"pick\")])" \
     "]},\"exe\")," \
-    "bv=G(\"CX_GRAPHICS_BACKEND\"),b=\"auto\"===bv||(fex||nd)&&\"d3dmetal\"===bv||nx&&\"dxvk\"===bv?\"\":bv," \
-    "dm=!fex&&!nd&&(\"\"===b||\"d3dmetal\"===b)," \
+    "bv=G(\"CX_GRAPHICS_BACKEND\"),b=\"auto\"===bv||(!d3dm||nd)&&\"d3dmetal\"===bv||nx&&\"dxvk\"===bv?\"\":bv," \
+    "dm=d3dm&&!nd&&(\"\"===b||\"d3dmetal\"===b)," \
     "dx=\"\"===b||\"dxmt\"===b," \
     "sw=\"1\"===G(\"DXMT_METALFX_SPATIAL_SWAPCHAIN\")," \
     "F=\"d3d11.metalSpatialUpscaleFactor=\",fk=" NP_CX_FACTOR_ENTRY "," \
@@ -1884,7 +2005,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "{data:\"d3dmetal\",label:\"D3DMetal\"}," \
     "{data:\"dxmt\",label:\"DXMT\"}," \
     "{data:\"dxvk\",label:\"DXVK\"}," \
-    "{data:\"wined3d\",label:\"WineD3D\"}].filter(x=>!(fex||nd)||x.data!==\"d3dmetal\")" \
+    "{data:\"wined3d\",label:\"WineD3D\"}].filter(x=>d3dm&&!nd||x.data!==\"d3dmetal\")" \
     ".filter(x=>!(nx&&\"dxvk\"===x.data))" \
     ".flatMap(x=>[x].concat(gvar.filter(v=>v.b===x.data).map(v=>({data:\"var:\"+v.k,label:v.l}))))," \
     "bsel=gcur&&gcur.b===b?\"var:\"+gcur.k:b," \
@@ -1902,8 +2023,11 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "npP=g=>g.split(\"/\").map(s=>s.trim().replace(/ +/g,\" \"))," \
     "npGr=f=>f.gr||f.dep&&(npRows.find(x=>x.k===f.dep)||{}).gr||\"\"," \
     "npG=f=>npP(npGr(f)).join(\" / \").toLowerCase()," \
-    "npD=npRows.reduce((m,f)=>(npP(npGr(f)).forEach((s,i,a)=>{const k=a.slice(0,i+1).join(\" / \").toLowerCase();" \
-    "m.has(k)||m.set(k,s)}),m),new Map)," \
+    /* Rows group on gr. gt only renames a group whose parts line up with it. */ \
+    "npD=npRows.flatMap(f=>f.gr&&f.gt&&npP(f.gt).length===npP(f.gr).length?[[f.gr,f.gt]]:[])" \
+    ".concat(npRows.map(f=>[npGr(f),npGr(f)]))" \
+    ".reduce((m,[g,n])=>(npP(g).forEach((s,i,a)=>{const k=a.slice(0,i+1).join(\" / \").toLowerCase();" \
+    "m.has(k)||m.set(k,npP(n)[i])}),m),new Map)," \
     "npName=g=>g.split(\" / \").map((x,i,a)=>npD.get(a.slice(0,i+1).join(\" / \"))).join(\" / \")," \
     /* graphics_backends rows sit in Graphics, shown only for a backend they list; a sub-option follows its parent. */ \
     "npGb=f=>npCx&&(f.gb||f.dep&&(npRows.find(x=>x.k===f.dep)||{}).gb)||\"\"," \
@@ -1995,6 +2119,13 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "npCx&&app>=2147483648&&fex&&(0," RT ".jsx)(" BARREL ".XY,{label:npL(\"Steam Overlay\",\"Steam Overlay\",\"Steam Overlay\")," \
     "children:(0," RT ".jsx)(" BARREL ".Yh,{className:\"MSCXRow\",label:npL(\"Enable Steam Overlay and Steam Input for non-Steam games\",\"Enable Steam Overlay and Steam Input for non-Steam games\",\"Enable Steam Overlay and Steam Input for non-Steam games\")," \
     "checked:\"1\"===G(\"NOTPROTON_FEX_OVERLAY\"),onChange:v=>s([[\"NOTPROTON_FEX_OVERLAY\",v?\"1\":\"\"]])},\"NOTPROTON_FEX_OVERLAY\")},\"ovl\")," \
+    "npCx&&fex&&(0," RT ".jsxs)(" BARREL ".XY,{label:npL(\"CPU Emulation\",\"CPU Emulation\",\"CPU Emulation\")," \
+    "children:[xa&&(0," RT ".jsx)(" BARREL ".Vb,{label:\"Emulation\",bMatchWidth:!1," \
+    "rgOptions:[{data:\"\",label:npL(\"Automatic\",\"自动\",\"Automatico\")},{data:\"fex\",label:\"FEX\"},{data:\"crossarch\",label:\"CrossArch\"}]," \
+    "selectedOption:\"auto\"===G(\"CX_X86_EMULATOR\")?\"\":G(\"CX_X86_EMULATOR\")," \
+    "onChange:v=>s([[\"CX_X86_EMULATOR\",w(\"CX_X86_EMULATOR\",v.data||\"auto\",\"auto\")]])},\"CX_X86_EMULATOR\")," \
+    "D(\"FEX_X87REDUCEDPRECISION\"," \
+    "\"Reduced x87 Precision (Reducing precision improves game performance, is enabled by default in CrossOver Preview)\")]},\"fex\")," \
     "npCx&&(0," RT ".jsxs)(" BARREL ".XY,{label:npL(\"Graphics\",\"图形\",\"Grafica\"),children:[" \
     "(0," RT ".jsx)(" BARREL ".m,{rgOptions:B,selectedOption:bsel," \
     "onChange:v=>{const{bk,vp}=bpick(v.data);" \
@@ -2035,9 +2166,6 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "\"Lascia che i giochi leggano direttamente i controller (pu\\u00f2 interferire con Steam Input, sconsigliato)\"))," \
     "T(\"NOTPROTON_DISABLE_HIDRAW\",npL(\"Disable hidraw\",\"停用 hidraw\",\"Disattiva hidraw\"))" \
     "]},\"ctl\")," \
-    "npCx&&fex&&(0," RT ".jsx)(" BARREL ".XY,{label:\"FEX\"," \
-    "children:D(\"FEX_X87REDUCEDPRECISION\"," \
-    "\"Reduced x87 Precision (Reducing precision improves game performance, is enabled by default in CrossOver Preview)\")},\"fex\")," \
     "npCx&&(0," RT ".jsxs)(" BARREL ".XY,{label:npL(\"Miscellaneous\",\"Miscellaneous\",\"Miscellaneous\"),children:[" \
     "(0," RT ".jsx)(" BARREL ".Yh,{className:\"MSCXRow\",label:npL(\"Disable macOS Game Mode\",\"Disable macOS Game Mode\",\"Disable macOS Game Mode\")," \
     "checked:\"0\"===G(\"NOTPROTON_GAME_MODE\"),onChange:v=>s([[\"NOTPROTON_GAME_MODE\",w(\"NOTPROTON_GAME_MODE\",v?\"0\":\"1\",\"1\")]])},\"NOTPROTON_GAME_MODE\")," \
@@ -2067,9 +2195,10 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "fex=" NP_FEX_TOOLS ".indexOf(tn)>=0,ot=" NP_OUR_TOOLS ".find(x=>x[0]===tn)," \
     "nd=" NP_NO_D3DMETAL_TOOLS ".indexOf(tn)>=0,nx=" NP_NO_DXVK_TOOLS ".indexOf(tn)>=0," \
     "L=MSCXLaunch(o,t.unAppID),g=L.g,has=k=>L.k.includes(k)," \
-    "lost=globalThis.MSCXDefaultsLost,DF=lost||!(tn===\"" NP_FALLBACK_TOOL "\"||ot)?{}:(" NP_CX_BUILDS ".find(x=>x.id===tn)" \
-    "||ot&&" NP_CX_BUILDS ".find(x=>x.build===ot[1]&&x.runner===(fex?\"fex\":\"rosetta\"))" \
-    "||{}).override||" NP_CX_DEFAULTS "[fex?\"fex\":\"rosetta\"]||{}," \
+    "bd=" NP_CX_BUILDS ".find(x=>x.id===tn)" \
+    "||ot&&" NP_CX_BUILDS ".find(x=>x.build===ot[1]&&x.runner===(fex?\"fex\":\"rosetta\"))||{}," \
+    "lost=globalThis.MSCXDefaultsLost,DF=lost||!(tn===\"" NP_FALLBACK_TOOL "\"||ot)?{}:" \
+    "bd.override||" NP_CX_DEFAULTS "[fex?\"fex\":\"rosetta\"]||{}," \
     "fk=" NP_CX_FACTOR_ENTRY ",fpk=" NP_CX_FPS_ENTRY "," \
     "own=g(\"DXMT_CONFIG\").split(\";\").filter(e=>e.trim())," \
     "dfe=(DF[\"DXMT_CONFIG\"]||\"\").split(\";\").filter(e=>e.trim())," \
@@ -2077,7 +2206,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "G=k=>\"DXMT_CONFIG\"===k?mergedDxmt:has(k)?g(k):DF[k]||\"\";" \
     "if(!tc&&(t.unAppID<2147483648?(t.vecPlatforms||[]).indexOf(\"osx\")>=0" \
     ":!/\\.exe\"?$/i.test(t.strShortcutExe||\"\")))return null;" \
-    "return MSCXPanel({fex,nd,nx,get:G,saved:g,set:L.s,clearUnused:1,dev:1,tool:tn,app:t.unAppID," \
+    "return MSCXPanel({fex,d3dm:!fex||!!bd.dm,xa:fex&&!!bd.xa,nd,nx,get:G,saved:g,set:L.s,clearUnused:1,dev:1,tool:tn,app:t.unAppID," \
     "ours:tn===\"" NP_FALLBACK_TOOL "\"||!!ot," \
     "dflt:lost?null:k=>DF[k],target:(" NP_CX_TARGET ")(o,t.unAppID,t.strInstallFolder||\"\"),head:" \
     "typeof MSCXPrefixRow==\"function\"&&(0," RT ".jsx)(\"div\",{className:\"MSCXRow\",ref:e=>e&&MSCXPrefixRow(e,t.unAppID)},\"npstate\")" \
@@ -2127,7 +2256,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "checked:!!(+" NP_CX_FIX_NOTICES "&bit),onChange:v=>q(()=>{const h=v?+" NP_CX_FIX_NOTICES "|bit:+" NP_CX_FIX_NOTICES "&~bit;" \
     "return send(\"Protonish.SetFixNotices#1\",h,\"\").then(x=>done(x,()=>{globalThis.MSCXFixNotices=h}))})},k))," \
     NP_CX_REFUSED_ROW(RT, BARREL) "]})},\"plugins\");" \
-    "return MSCXPanel({fex,get:G,saved:G,set:s,head:(0," RT ".jsxs)(" RT ".Fragment,{children:[NPS,(0," RT ".jsxs)(" BARREL ".XY,{label:" NP_WEB_TEXT("Default Compatibility Settings", "Default Compatibility Settings", "Impostazioni di compatibilit\\u00e0 predefinite") ",children:[" \
+    "return MSCXPanel({fex,d3dm:!fex||!!(b?b.dm:BL.some(x=>\"fex\"===x.runner&&x.dm)),xa:fex&&!!(b?b.xa:BL.some(x=>\"fex\"===x.runner&&x.xa)),get:G,saved:G,set:s,head:(0," RT ".jsxs)(" RT ".Fragment,{children:[NPS,(0," RT ".jsxs)(" BARREL ".XY,{label:" NP_WEB_TEXT("Default Compatibility Settings", "Default Compatibility Settings", "Impostazioni di compatibilit\\u00e0 predefinite") ",children:[" \
     "BL.length?(0," RT ".jsx)(" BARREL ".Vb,{label:" NP_WEB_TEXT("CrossOver version", "CrossOver version", "Versione di CrossOver") "," \
     "bMatchWidth:!1,rgOptions:BL.map(x=>({data:x.id,label:x.label}))," \
     "selectedOption:b?b.id:\"\",onChange:v=>{const p=BL.find(x=>x.id===v.data);if(!p)return;" \
@@ -2208,7 +2337,8 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "Promise.all([det(id),globalThis.MSCXRoute(\"Protonish.PluginLaunch#1\",id)]).then(([d,j])=>{" \
     "const o=d?.strLaunchOptions||\"\",es=d?JSON.parse(j||\"[]\").filter(e=>on(o,e.k,e.on)):[];" \
     "return es.length?es:null}).catch(e=>(console.error(\"Proton-ish: no plugin launch choices\",e),null));" \
-    "const list=es=>es.map((e,i)=>({nIndex:i,strDescription:e.l,strGameName:\"\",eType:0}));" \
+    "const tr=" NP_WEB_TR "," \
+    "list=es=>es.map((e,i)=>({nIndex:i,strDescription:tr(e.tr)||e.l,strGameName:\"\",eType:0}));" \
     "A.GetLaunchOptionsForApp=function(id,...r){return pick(id).then(es=>es?.length>1?list(es):opts.call(A,id,...r))};" \
     "A.RunGame=function(g,x,n,...r){let id=0;try{id=Number(BigInt(g)>>32n)}catch(e){}" \
     "const go=()=>run.call(A,g,x,n,...r),L=globalThis.MSCXLaunchOptions,P=globalThis.MSCXSpecifyRoute;" \

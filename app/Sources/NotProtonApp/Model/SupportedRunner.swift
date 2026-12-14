@@ -98,7 +98,8 @@ enum SupportedRunners {
         legacyToolName, "protonish-fex", "protonish-fex-rosetta", "protonish-preview",
         "protonish-fex-41069", "protonish-fex-rosetta-41069", "protonish-preview-41069",
         "protonish-fex-41073", "protonish-fex-rosetta-41073", "protonish-preview-41073",
-        "protonish-fex-41303", "protonish-fex-rosetta-41303", "protonish-preview-41303", "protonish-26.3",
+        "protonish-fex-41303", "protonish-fex-rosetta-41303", "protonish-preview-41303",
+        "protonish-fex-41428", "protonish-fex-rosetta-41428", "protonish-preview-41428", "protonish-26.3",
     ]
 
     static let legacyToolName = "protonish"
@@ -314,6 +315,43 @@ enum SupportedRunners {
             tools: [
                 CompatTool(name: "protonish-fex-41303", flavor: .fex, display: "CrossOver 2026 11 11-ARM64 - FEX"),
                 CompatTool(name: "protonish-fex-rosetta-41303", flavor: .rosetta, display: "CrossOver 2026 11 11-ARM64 - Rosetta"),
+            ]
+        ),
+        RunnerBuild(
+            bundleVersion: "27.0.0.41428",
+            releaseVersion: "20261211",
+            flavor: nil,
+            loaderSHA256: "a32cd78e5ffbf72c71e73b003fed0319a19882ea93967c9ac675d5ecf4fb44c2",
+            cleanNtdll: [
+                .x86_64Windows: "a910e61998ae456005117d8201967fb56c4a4623ffaf1953802aab8cdf792d6f",
+                .i386Windows: "422e47e406eb9e63fb7354f442bc01245a0dbeb3b3c9edf30844401647105ab8",
+            ],
+            patchedNtdll: [
+                .x86_64Windows: "fb2b3634a945717d02e2eaad5836ba956f9217c27378879dfe0e1469ddb80297",
+                .i386Windows: "91251fafbaf9f8b63d8883e9734696a80da11ee186e2a75158e58b7a52f7639a",
+            ],
+            tools: [
+                CompatTool(name: "protonish-preview-41428", flavor: .rosetta, display: "CrossOver 2026 12 11-X86 - Rosetta"),
+            ]
+        ),
+        RunnerBuild(
+            bundleVersion: "27.0.0.41428",
+            releaseVersion: "20261211",
+            flavor: "fex",
+            loaderSHA256: "520b00c01ff4a4f2f6dcda38da0336b1f29e004c4333c82dc90fffd67a799f97",
+            cleanNtdll: [
+                .x86_64Windows: "a910e61998ae456005117d8201967fb56c4a4623ffaf1953802aab8cdf792d6f",
+                .i386Windows: "a410b950a4c717beb2b27165b616fef044770497677b885c7a76cd9d08b29707",
+                .aarch64Windows: "391bf63aeda97627849edc9df06e53cd569180370d45985f66ceb57668e5f44d",
+            ],
+            patchedNtdll: [
+                .x86_64Windows: "fb2b3634a945717d02e2eaad5836ba956f9217c27378879dfe0e1469ddb80297",
+                .i386Windows: "6c9b3e4f15238ba7d27e9829b39762f1f9e444058728dadcf4365b14dbd0b525",
+                .aarch64Windows: "252a0140c48da92d6773159a545736618988a66600868103e5f862da814cd701",
+            ],
+            tools: [
+                CompatTool(name: "protonish-fex-41428", flavor: .fex, display: "CrossOver 2026 12 11-ARM64 - FEX"),
+                CompatTool(name: "protonish-fex-rosetta-41428", flavor: .rosetta, display: "CrossOver 2026 12 11-ARM64 - Rosetta"),
             ]
         ),
         RunnerBuild(

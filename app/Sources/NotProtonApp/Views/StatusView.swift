@@ -350,6 +350,13 @@ struct StatusView: View {
                     ) { Task { await status.chooseSteam() } }
                 )
                 steamRow(snapshot.steam, payload: snapshot.payload)
+                if snapshot.steamCannotUpdate {
+                    StatusRow(
+                        title: String(localized: "Steam can't update"),
+                        value: SteamBundle.cannotUpdateHint,
+                        tone: .warning
+                    )
+                }
                 if snapshot.steamRunning {
                     StatusRow(
                         title: String(localized: "Steam is running"),
@@ -361,6 +368,11 @@ struct StatusView: View {
                 StatusRow(
                     title: String(localized: "Enable support for Rumble/Haptics when using Steam Input"),
                     toggle: rumble
+                )
+                .disabled(!status.isIdle)
+                StatusRow(
+                    title: String(localized: "Enable support for multiple simultaneous controllers when using Steam Input"),
+                    toggle: inputgen
                 )
                 .disabled(!status.isIdle)
                 StatusRow(
@@ -559,6 +571,13 @@ struct StatusView: View {
         Binding(
             get: { status.snapshot?.rumbleEnabled ?? true },
             set: { wanted in Task { await status.setRumble(wanted) } }
+        )
+    }
+
+    private var inputgen: Binding<Bool> {
+        Binding(
+            get: { status.snapshot?.inputgenEnabled ?? true },
+            set: { wanted in Task { await status.setInputgen(wanted) } }
         )
     }
 
