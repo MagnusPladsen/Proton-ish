@@ -1295,7 +1295,7 @@ np_cache_sweep() {
 np_variant_stage_prefix() {
   [ -n "$np_variant_used" ] || return 0
   np_v_want=$(np_variant_arch)
-  np_v_cstem=${CX_ROOT%/CrossOver}
+  np_v_cstem=${CX_ROOT%/root}
   np_v_cstem=${np_v_cstem##*/}
   np_v_cstem=${np_v_cstem%@*}
   for np_v_name in $np_variant_used; do
