@@ -139,3 +139,4 @@ on [Releases](https://github.com/MagnusPladsen/Proton-ish/releases).
 - 2026-12-11: HighballKit 0.10.31, highball-db 8b028cf: Highball's fixes and per-game data as of this release.
 - 2026-12-12: highball-db f224eb4: Highball's fixes and per-game data as of this release.
 - 2026-12-14: Merged NotProton 1.3.1 and later: CrossOver Preview 20261211, D3DMetal on FEX, the CPU Emulation choice (FEX or CrossArch), plugin translations and a fix for several controllers clearing each other's input
+- 2026-12-17: Merged NotProton 78f12d1: config folder follows XDG_CONFIG_HOME, rebuild prefixes from the template, quit running Wine apps from the app, works alongside Millennium, and fixes for an ARM64 Steam bridge crash, macOS games listed as Windows-only and ARM64 CrossOver with WINEDLLPATH set
