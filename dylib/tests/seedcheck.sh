@@ -14,7 +14,7 @@ cut_block() {
 }
 functions=$(cut_block '^merge_user_dir\(\) \{' '^import_prefix_settings\(\) \{' "")
 functions="$functions
-$(cut_block '^runner_id=""' '^if \[ -n ".STEAM_COMPAT_DATA_PATH" \]; then' "")"
+$(cut_block '^runner_id=""' '^if \[ ".verb" = prepare-template \]; then' "")"
 functions="$functions
 $(cut_block '^without_lock_fds\(\) \{' '^\}' 1)"
 functions="$functions
@@ -33,6 +33,7 @@ cp "$SRC" "$np_tool_dir/run"
 printf inf > "$CX_ROOT/share/wine/wine.inf"
 WINELOADER=/usr/bin/false
 WINESERVER=/usr/bin/false
+prepare=$(cut_block '^if \[ ".verb" = prepare-template \]; then' '^fi$' 1)
 eval "$functions"
 fails=0
 check() {
@@ -666,6 +667,36 @@ fixture
 mkdir -p "$WINEPREFIX/drive_c/highball"
 printf reg > "$WINEPREFIX/system.reg"
 check test "$(prefix_is_bare && echo unsafe || echo refused)" = refused
+
+prepare_template() {
+  # shellcheck disable=SC2016 # expanded by the inner shell
+  env functions="$functions" prepare="$prepare" verb=prepare-template /bin/sh -c '
+    eval "$functions"
+    eval "$fake_initializer"
+    eval "$prepare"
+  '
+}
+
+fixture
+out=$(prepare_template) || out="failed $?"
+slot=crossover-fixture-x86_64-unix
+check test "$out" = "template $slot $(/usr/bin/shasum -a 256 < "$case_root/notproton-template/$slot/ready" | cut -d' ' -f1)"
+check test ! -e "$WINEPREFIX/system.reg"
+check /usr/bin/lockf -s -t 0 "$case_root/.notproton-template.lock" true
+check test "$(prepare_template)" = "$out"
+
+fixture
+mkfifo "$case_root/held" "$case_root/done"
+# shellcheck disable=SC2016 # expanded by the inner shell
+/usr/bin/lockf -s "$case_root/.notproton-template.lock" sh -c 'echo held > "$1"; read -r _ < "$2"' sh \
+  "$case_root/held" "$case_root/done" &
+holder=$!
+read -r _ < "$case_root/held"
+out=$(prepare_template) || out="failed $?"
+printf 'done\n' > "$case_root/done"
+wait "$holder"
+check test "$out" = "failed 1"
+check grep -q '^=== no prefix template for the rebuild ===$' "$log"
 
 printf 'seedcheck: %s failures\n' "$fails"
 test "$fails" -eq 0
