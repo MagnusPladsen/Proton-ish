@@ -18,6 +18,10 @@ case "$verb" in
 esac
 
 np_support="$HOME/Library/Application Support/protonish"
+# Kept in sync with np_config_path in file.c.
+np_config="${XDG_CONFIG_HOME-}"
+case "$np_config" in (/*) ;; (*) np_config="$HOME/.config" ;; esac
+np_config="$np_config/protonish"
 iconmaker="$np_support/iconmaker"
 ownlaunch="$np_support/ownlaunch"
 
@@ -375,25 +379,38 @@ np_conf_normalise() (
   np_conf_dir=$1
   np_conf_shown=$2
   np_conf_kind=$3
+  np_conf_over=${4-}
+  [ -z "$np_conf_over" ] || [ "$(stat -f %d:%i "$np_conf_dir" 2>/dev/null)" != "$(stat -f %d:%i "$np_conf_over" 2>/dev/null)" ] ||
+    np_conf_over=""
   # Byte order, which is the order webpatch.c reads them in. A name carrying a tab or a
   # newline is skipped rather than normalised: either would break the lines below.
   np_conf_names=$(
-    for np_conf_file in "$np_conf_dir"/*.conf; do
-      case ${np_conf_file##*/} in
+    for np_conf_file in "$np_conf_dir"/*.conf ${np_conf_over:+"$np_conf_over"/*.conf}; do
+      np_conf_name=${np_conf_file##*/}
+      case $np_conf_name in
         (*'	'*) continue ;;
       esac
+      np_conf_from=b
+      if [ -n "$np_conf_over" ] && [ "$np_conf_file" = "$np_conf_over/$np_conf_name" ]; then
+        np_conf_from=o
+      elif [ -n "$np_conf_over" ] && [ -f "$np_conf_over/$np_conf_name" ]; then
+        echo "=== $np_conf_kind $np_conf_name is read from $np_conf_over, not $np_conf_dir ===" >> "${log:-/dev/null}" 2>&1 || true
+        continue
+      fi
       if [ -f "$np_conf_file" ] && [ ! -r "$np_conf_file" ]; then
-        printf '!\t%s\tunreadable\n' "${np_conf_file##*/}" >&2
+        printf '!\t%s\tunreadable\n' "$np_conf_name" >&2
       fi
       [ -f "$np_conf_file" ] && [ -r "$np_conf_file" ] || continue
-      printf '%s\n' "${np_conf_file##*/}"
-    done | LC_ALL=C sort
+      printf '%s\t%s\n' "$np_conf_name" "$np_conf_from"
+    done | LC_ALL=C sort -t '	' -k1,1
   )
   [ -n "$np_conf_names" ] || return 0
   set --
-  while IFS= read -r np_conf_name; do
-    [ -f "$np_conf_dir/$np_conf_name" ] || continue
-    set -- "$@" "$np_conf_dir/$np_conf_name"
+  while IFS='	' read -r np_conf_name np_conf_from; do
+    np_conf_file="$np_conf_dir/$np_conf_name"
+    [ "$np_conf_from" = b ] || np_conf_file="$np_conf_over/$np_conf_name"
+    [ -f "$np_conf_file" ] || continue
+    set -- "$@" "$np_conf_file"
   done <<NP_CONF_NAMES
 $np_conf_names
 NP_CONF_NAMES
@@ -674,7 +691,7 @@ np_conf_log() {
 np_variant_conf_dir="$np_support/variants"
 np_variant_used=""
 np_v_quiet=""
-np_conf_var_table=$(np_conf_normalise "$np_variant_conf_dir" "" variant) || np_conf_var_table=""
+np_conf_var_table=$(np_conf_normalise "$np_variant_conf_dir" "" variant "${np_config:+$np_config/variants}") || np_conf_var_table=""
 np_conf_log "$np_conf_var_table" variants
 np_variant_say() {
   [ -n "$np_v_quiet" ] || echo "=== variants: $* ===" >> "${log:-/dev/null}" 2>&1 || true
@@ -1358,7 +1375,7 @@ np_saved_libs=${NOTPROTON_PLUGIN_LIBS-}
 np_feat_log() {
   echo "=== $* ===" >> "$log" 2>&1 || true
 }
-np_conf_feat_table=$(np_conf_normalise "$np_feat_dir" "" plugin) || np_conf_feat_table=""
+np_conf_feat_table=$(np_conf_normalise "$np_feat_dir" "" plugin "${np_config:+$np_config/plugins}") || np_conf_feat_table=""
 np_conf_log "$np_conf_feat_table" plugins
 
 np_feat_first() {
@@ -1658,6 +1675,7 @@ NP_FEAT_TAKEN
 }
 
 np_variant=${NOTPROTON_RUNNER_VARIANT:-}
+[ "$verb" != prepare-template ] || np_variant=""
 np_variant_asked=$np_variant
 case "$np_variant" in *[!A-Za-z0-9._+-]*) np_variant="" ;; esac
 # Wine's arch
@@ -1778,7 +1796,8 @@ else
 fi
 
 
-np_feat_pick_variants
+np_feat_variants=""
+[ "$verb" = prepare-template ] || np_feat_pick_variants
 if [ -n "$np_feat_variants" ]; then
   np_variant="${np_variant:+$np_variant+}$np_feat_variants"
   np_variant_asked="${np_variant_asked:+$np_variant_asked+}$np_feat_variants"
@@ -1939,7 +1958,7 @@ prefix_machine() {
 
 tool_name() {
   case "$1" in
-    aa64) printf 'FEX' ;;
+    aa64) printf 'ARM64' ;;
     8664) printf 'Rosetta' ;;
     *) printf '32-bit' ;;
   esac
@@ -1948,8 +1967,7 @@ tool_name() {
 # CrossOver's previews are versioned by date, which reads as a release without the word.
 preview_name() {
   case "$1" in
-    # The date keeps its spaces and the arch its hyphen, but the dialog may only wrap
-    # before the version, never inside it.
+    # Prevents dialog wrapping in the middle of a version of a compatibility tool
     "CrossOver 20"[0-9][0-9]" "*)
       printf 'CrossOver Preview %s' "$(printf '%s' "${1#CrossOver }" \
         | sed "s/ /$(printf '\302\240')/g; s/-/$(printf '\342\200\221')/g")" ;;
@@ -1957,16 +1975,19 @@ preview_name() {
   esac
 }
 
-# Tool names already end in the arch, which the sentence names on its own.
 running_name() {
   run_name=$1
   case "$run_name" in *" - Rosetta" | *" - FEX") run_name=${run_name% - *} ;; esac
-  printf '%s, running through %s' "$(preview_name "$run_name")" "$2"
+  if [ "$2" = ARM64 ]; then
+    preview_name "$run_name"
+  else
+    printf '%s, running through %s' "$(preview_name "$run_name")" "$2"
+  fi
 }
 
 # Steam passes "run" for helpers such as install scripts, which get no dialog.
 show_alert() {
-  [ "$verb" != run ] || return 0
+  [ "$verb" != run ] && [ "$verb" != prepare-template ] || return 0
   exec 8>&- 9>&-
   osascript >/dev/null 2>&1 <<APPLESCRIPT || true
 display alert "$1" message "$2" as critical
@@ -2109,7 +2130,7 @@ refuse_foreign_prefix() {
   echo "=== prefix ntdll is $have and this compatibility tool wants $want, rebuild the prefix in Proton-ish ===" >> "$log" 2>&1 || true
   had_tool=$(tool_name "$have")
   want_tool=$(tool_name "$want")
-  explanation="$had_tool prefixes cannot be used with versions of CrossOver that run through $want_tool unless they are rebuilt."
+  explanation="$had_tool prefixes cannot be used with $want_tool versions of CrossOver unless they are rebuilt."
   # note_other_build read the build that set up the prefix.
   case "$have:$had_display" in
     aa64:?* | 8664:?*)
@@ -3155,44 +3176,49 @@ seed_prefix_from_template() {
         >> "$log" 2>&1 || true
     return 0
   fi
+  if ready_prefix_template; then
+    copy_template_into_prefix
+  fi
+  release_prefix_template
+}
+
+# Callers must call release_prefix_template.
+ready_prefix_template() {
+  [ -n "$runner_id" ] || return 1
   # Since a user can have more than one Steam library and libraries can be on different drives,
   # the template is stored alongside the Steam library to support APFS cloning.
   template_cache="$(dirname "$STEAM_COMPAT_DATA_PATH")/notproton-template"
   template_lock="$(dirname "$STEAM_COMPAT_DATA_PATH")/.notproton-template.lock"
-  [ ! -L "$template_cache" ] && [ ! -L "$template_lock" ] || return 0
-  [ ! -e "$template_lock" ] || [ -f "$template_lock" ] || return 0
+  [ ! -L "$template_cache" ] && [ ! -L "$template_lock" ] || return 1
+  [ ! -e "$template_lock" ] || [ -f "$template_lock" ] || return 1
   if ! { : >> "$template_lock"; } 2>/dev/null; then
     echo "=== prefix template cache is not writable, skipping the template ===" >> "$log" 2>&1 || true
-    return 0
+    return 1
   fi
   exec 9>> "$template_lock"
   if ! /usr/bin/lockf -s -t 0 9; then
     exec 9>&-
     echo "=== prefix templates are busy, wine builds this prefix itself ===" >> "$log" 2>&1 || true
-    return 0
+    return 1
   fi
   # Variants get their own template slot or they'd keep evicting the stock runner's.
   template_dir="$template_cache/$runner_id$np_variant_key"
   if [ -L "$template_cache" ] || [ -L "$template_dir" ] \
-    || ! mkdir -p "$template_dir"; then exec 9>&-; return 0; fi
-  if ! identity=$(template_identity); then exec 9>&-; return 0; fi
+    || ! mkdir -p "$template_dir"; then return 1; fi
+  identity=$(template_identity) || return 1
   trap 'abandon_seed 143' TERM
   trap 'abandon_seed 130' INT
   trap 'abandon_seed 129' HUP
   if [ -L "$template_dir/pfx" ] || [ -L "$template_dir/ready" ] \
     || { [ -e "$template_dir/pfx" ] && [ ! -d "$template_dir/pfx" ]; } \
     || { [ -e "$template_dir/ready" ] && [ ! -f "$template_dir/ready" ]; }; then
-    exec 9>&-
-    trap - TERM INT HUP
-    return 0
+    return 1
   fi
   if [ ! -s "$template_dir/pfx/system.reg" ] \
     || [ "$(cat "$template_dir/ready" 2>/dev/null)" != "$identity" ]; then
     if ! rm -f "$template_dir/ready" || ! rm -rf "$template_dir/pfx"; then
       echo "=== could not invalidate the old prefix template, skipping it ===" >> "$log" 2>&1 || true
-      exec 9>&-
-      trap - TERM INT HUP
-      return 0
+      return 1
     fi
     if build_prefix_template; then
       if ! printf '%s\n' "$identity" > "$template_dir/ready"; then
@@ -3200,10 +3226,11 @@ seed_prefix_from_template() {
       fi
     fi
   fi
-  if [ "$(cat "$template_dir/ready" 2>/dev/null)" = "$identity" ] \
-    && [ -s "$template_dir/pfx/system.reg" ]; then
-    copy_template_into_prefix
-  fi
+  [ "$(cat "$template_dir/ready" 2>/dev/null)" = "$identity" ] \
+    && [ -s "$template_dir/pfx/system.reg" ]
+}
+
+release_prefix_template() {
   exec 9>&-
   trap - TERM INT HUP
 }
@@ -3617,6 +3644,19 @@ native_vc_runtime() {
   done
 }
 
+if [ "$verb" = prepare-template ]; then
+  trap - EXIT
+  if [ -n "$STEAM_COMPAT_DATA_PATH" ] && ready_prefix_template \
+    && template_sum=$(/usr/bin/shasum -a 256 < "$template_dir/ready"); then
+    release_prefix_template
+    printf 'template %s %s\n' "${template_dir##*/}" "${template_sum%% *}"
+    exit 0
+  fi
+  release_prefix_template
+  echo "=== no prefix template for the rebuild ===" >> "$log" 2>&1 || true
+  exit 1
+fi
+
 if [ -n "$STEAM_COMPAT_DATA_PATH" ]; then
   export WINEPREFIX="$STEAM_COMPAT_DATA_PATH/pfx"
   stage_step="prefix lock"
@@ -3949,7 +3989,7 @@ display_name_xml=$game_name_xml
 localized_arg=""
 uielement_arg=""
 # Highball engines keep the launcher, which sets the engine's DYLD_* paths that dyld drops through /bin/sh
-if [ -z "$user_dllpath" ] && [ "$np_runtime" != highball ]; then
+if { [ -z "$user_dllpath" ] || [ "${wine_unix##*/}" = aarch64-unix ]; } && [ "$np_runtime" != highball ]; then
   game_runner="$loader_root/runner"
   game_app="$game_runner/lib/wine/${wine_unix##*/}/wine.app"
   # Begone, unwanted Wine processes! Stay out of my dock!
@@ -4694,6 +4734,7 @@ if [ -n "$game_runner" ]; then
   np_terminated=0
   (unset WINEDLLPATH WINELOADER
    set -- "$game_app/Contents/MacOS/wine" "$shim_exe" "$@"
+   [ -z "$user_dllpath" ] || set -- "WINEDLLPATH=$user_dllpath" "$@"
    while IFS= read -r np_feat_pair; do
      [ -z "$np_feat_pair" ] || set -- "$np_feat_pair" "$@"
    done <<NP_FEAT_PAIRS
