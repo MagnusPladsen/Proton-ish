@@ -38,7 +38,8 @@ jobs:
 
   highball:
     name: Highball
-    runs-on: macos-26
+    # Intel: arm64 macOS runners are often short of capacity; this job only resolves Swift packages
+    runs-on: macos-26-intel
     steps:
       - name: Need the sync token
         env:

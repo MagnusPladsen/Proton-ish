@@ -16,7 +16,8 @@ permissions:
 jobs:
   payloads:
     name: build ntdll payloads
-    runs-on: macos-26
+    # Intel: arm64 macOS runners are often short of capacity; mingw output doesn't depend on the host
+    runs-on: macos-26-intel
     timeout-minutes: 30
     env:
       ENGINES: |
