@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same PR replaces its queued macOS jobs instead of adding to the queue; other
+# runs (main, releases) each get their own group so none is dropped
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('app-pr-{0}', github.ref) || format('app-{0}', github.run_id) }}
+  cancel-in-progress: true
+
 env:
   DOBBY_COMMIT: "5dfc8546954ce3b3198132ab13fddb89ee92cdd7"
   FONT_TOOLS: "afdko==4.0.3 fonttools==4.66.1"
@@ -124,13 +130,17 @@ jobs:
 
   tests:
     name: hermetic C suites
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select the toolchain
-        run: sudo xcode-select -s /Applications/Xcode_27.0.app
+      # The C suites need no Xcode 27 SDK, so they run on the standard macOS image, which has far more
+      # runners than xcode-27; only the app build waits for an xcode-27 runner
+      - name: Record the toolchain
+        run: |
+          xcodebuild -version
+          clang --version | head -1
 
       - name: Clone Dobby at the pinned commit
         run: |
@@ -142,7 +152,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/dobby
-          key: dobby-xcode-27-${{ env.DOBBY_COMMIT }}-${{ runner.arch }}
+          key: dobby-macos-26-${{ env.DOBBY_COMMIT }}-${{ runner.arch }}
 
       - name: Build Dobby
         if: steps.dobby-cache.outputs.cache-hit != 'true'

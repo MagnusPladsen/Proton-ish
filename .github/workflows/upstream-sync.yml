@@ -38,7 +38,7 @@ jobs:
 
   highball:
     name: Highball
-    runs-on: xcode-27
+    runs-on: macos-26
     steps:
       - name: Need the sync token
         env:
@@ -53,9 +53,6 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ secrets.SYNC_TOKEN }}
-      - name: Select Xcode
-        if: env.skip != '1'
-        run: sudo xcode-select -s /Applications/Xcode_27.0.app
       - name: Bump HighballKit and the highball-db snapshot
         if: env.skip != '1'
         env:

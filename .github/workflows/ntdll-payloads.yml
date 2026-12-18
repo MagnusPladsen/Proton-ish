@@ -16,7 +16,7 @@ permissions:
 jobs:
   payloads:
     name: build ntdll payloads
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       ENGINES: |
