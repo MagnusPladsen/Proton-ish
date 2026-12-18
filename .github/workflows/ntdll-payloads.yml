@@ -5,10 +5,10 @@ name: ntdll payloads
 # first rebuilds r19's pinned payloads as a control, then builds each engine listed below and
 # uploads the payloads, patched ntdlls and resolve.py reports as an artifact.
 
+# Manual only: on push it ran for every branch that touched this file, sync branches included,
+# and each runner miss sent a failure email
 on:
   workflow_dispatch:
-  push:
-    paths: [.github/workflows/ntdll-payloads.yml]
 
 permissions:
   contents: read
