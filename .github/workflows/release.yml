@@ -50,7 +50,8 @@ jobs:
   release:
     name: publish release
     needs: [version, build]
-    runs-on: xcode-27
+    # Intel: arm64 macOS runners are often short of capacity, and this job runs no arm64 code
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
         with:
