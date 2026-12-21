@@ -141,3 +141,4 @@ on [Releases](https://github.com/MagnusPladsen/Proton-ish/releases).
 - 2026-12-14: Merged NotProton 1.3.1 and later: CrossOver Preview 20261211, D3DMetal on FEX, the CPU Emulation choice (FEX or CrossArch), plugin translations and a fix for several controllers clearing each other's input
 - 2026-12-17: Merged NotProton 78f12d1: config folder follows XDG_CONFIG_HOME, rebuild prefixes from the template, quit running Wine apps from the app, works alongside Millennium, and fixes for an ARM64 Steam bridge crash, macOS games listed as Windows-only and ARM64 CrossOver with WINEDLLPATH set
 - 2026-12-18: NotProton 196a80e merged (see the release notes for the upstream changes).
+- 2026-12-21: Games on Highball and CrossOver can use the microphone (fixes #203). NotProton 1.3.2 merged: Steam Input permission notice for macOS 27.3, Run Program DLL address fix, plugin buttons and plugins on by default (see the release notes for the upstream changes).
