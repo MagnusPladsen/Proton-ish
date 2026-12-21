@@ -585,7 +585,7 @@ final class SystemStatus {
     static let steamInputNotice = String(localized: """
             Steam Input needs your help in order to function. If you use controllers, please read this!
 
-            You need to go to System Settings - Privacy & Security - System & App Protection Override and add Steam to the list. Steam Input requires this permission with or without Protonish. Prior to 27.3, this permission request was shown to the user as a system dialog when Steam requested it and was presented as being for Input Monitoring and for Accessibility. 27.3 changes that.
+            You need to go to System Settings - Privacy & Security - System & App Protection Override and add Steam to the list. Steam Input requires this permission with or without Proton-ish. Prior to 27.3, this permission request was shown to the user as a system dialog when Steam requested it and was presented as being for Input Monitoring and for Accessibility. 27.3 changes that.
 
             When Proton-ish is installed, previously granted permissions for Steam are reset. So…please grant this permission if you want Steam Input to work. Otherwise, you can skip this.
             """)
