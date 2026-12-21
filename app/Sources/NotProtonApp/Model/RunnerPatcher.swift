@@ -7,6 +7,9 @@ enum RunnerPatcher {
     static let step = String(localized: "Patch the compatibility tool")
 
     private static let dyldEntitlement = "com.apple.security.cs.allow-dyld-environment-variables"
+    // The loader is signed with the hardened runtime, which denies the microphone without
+    // asking unless the signature carries this; Wine then logs "capture permission was denied"
+    static let audioInputEntitlement = "com.apple.security.device.audio-input"
 
     static let windowsBuiltins = [
         (arch: "i386-windows", name: "lsteamclient.dll"),
@@ -89,6 +92,8 @@ enum RunnerPatcher {
                 }
             } else if granted?.contains(dyldEntitlement) != true {
                 wrong.append(String(localized: "\(name(of: loader)) is missing the dyld entitlement"))
+            } else if granted?.contains(audioInputEntitlement) != true {
+                wrong.append(String(localized: "\(name(of: loader)) is missing the microphone entitlement"))
             }
         }
 
@@ -151,6 +156,7 @@ enum RunnerPatcher {
             let existing = entitlements(of: loader)
             if existing?.contains(restrictedEntitlement) == true { continue }
             if existing?.contains(dyldEntitlement) == true,
+               existing?.contains(audioInputEntitlement) == true,
                signatureIsValid(signingTarget(for: loader)) { continue }
 
             // CrossOver's loaders carry entitlements to extend; only Highball's ships unsigned
@@ -225,9 +231,12 @@ enum RunnerPatcher {
         defer { try? FileManager.default.removeItem(at: plist) }
 
         try Data(existing.utf8).write(to: plist)
-        _ = try Shell.run("/usr/libexec/PlistBuddy", [
-            "-c", "Add :\(dyldEntitlement) bool true", plist.path(percentEncoded: false),
-        ])
+        // Add fails on a key the loader already carries, which leaves that key as it was
+        for key in [dyldEntitlement, audioInputEntitlement] {
+            _ = try Shell.run("/usr/libexec/PlistBuddy", [
+                "-c", "Add :\(key) bool true", plist.path(percentEncoded: false),
+            ])
+        }
 
         try keepClean(loader)
         let target = signingTarget(for: loader)

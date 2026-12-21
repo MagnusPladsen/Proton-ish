@@ -645,6 +645,34 @@
         }
       }
     },
+    "%@ is missing the microphone entitlement" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ fehlt das Mikrofon-Entitlement"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il manque l'entitlement micro à %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A %@ manca l'entitlement del microfono"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 缺少麦克风权限"
+          }
+        }
+      }
+    },
     "%@ is not Steam." : {
       "localizations" : {
         "de" : {
