@@ -7,14 +7,22 @@ enum RunnerPatcher {
     static let step = String(localized: "Patch the compatibility tool")
 
     private static let dyldEntitlement = "com.apple.security.cs.allow-dyld-environment-variables"
+    // The loader is signed with the hardened runtime, which denies the microphone without
+    // asking unless the signature carries this; Wine then logs "capture permission was denied"
+    static let audioInputEntitlement = "com.apple.security.device.audio-input"
 
     static let windowsBuiltins = [
         (arch: "i386-windows", name: "lsteamclient.dll"),
         (arch: "x86_64-windows", name: "lsteamclient.dll"),
     ]
 
-    static func builtins(in root: URL) -> [(arch: String, name: String)] {
-        windowsBuiltins + unixArches(in: root).map { (arch: $0, name: "lsteamclient.so") }
+    static func builtins(in root: URL) -> [(arch: String, name: String, source: String)] {
+        var all = windowsBuiltins.map { (arch: $0.arch, name: $0.name, source: "\($0.arch)/\($0.name)") }
+        let arches = unixArches(in: root)
+        if arches.contains("aarch64-unix") {
+            all.append((arch: "aarch64-windows", name: "lsteamclient.dll", source: "x86_64-windows/lsteamclient.dll"))
+        }
+        return all + arches.map { (arch: $0, name: "lsteamclient.so", source: "\($0)/lsteamclient.so") }
     }
 
     static func unixArches(in root: URL) -> [String] {
@@ -70,8 +78,7 @@ enum RunnerPatcher {
                 continue
             }
 
-            let staged = Digest.sha256IfPresent(
-                bridge.appending(path: "\(builtin.arch)/\(builtin.name)"))
+            let staged = Digest.sha256IfPresent(bridge.appending(path: builtin.source))
             if let staged, staged != installed {
                 wrong.append(String(localized: "\(builtin.arch)/\(builtin.name) is out of date"))
             }
@@ -85,6 +92,8 @@ enum RunnerPatcher {
                 }
             } else if granted?.contains(dyldEntitlement) != true {
                 wrong.append(String(localized: "\(name(of: loader)) is missing the dyld entitlement"))
+            } else if granted?.contains(audioInputEntitlement) != true {
+                wrong.append(String(localized: "\(name(of: loader)) is missing the microphone entitlement"))
             }
         }
 
@@ -122,7 +131,7 @@ enum RunnerPatcher {
         var installed: [String] = []
 
         for builtin in builtins(in: root) {
-            let source = bridge.appending(path: "\(builtin.arch)/\(builtin.name)")
+            let source = bridge.appending(path: builtin.source)
             guard FileManager.default.fileExists(atPath: source.path(percentEncoded: false)) else {
                 throw StepFailure(
                     step: step,
@@ -147,6 +156,7 @@ enum RunnerPatcher {
             let existing = entitlements(of: loader)
             if existing?.contains(restrictedEntitlement) == true { continue }
             if existing?.contains(dyldEntitlement) == true,
+               existing?.contains(audioInputEntitlement) == true,
                signatureIsValid(signingTarget(for: loader)) { continue }
 
             // CrossOver's loaders carry entitlements to extend; only Highball's ships unsigned
@@ -221,9 +231,12 @@ enum RunnerPatcher {
         defer { try? FileManager.default.removeItem(at: plist) }
 
         try Data(existing.utf8).write(to: plist)
-        _ = try Shell.run("/usr/libexec/PlistBuddy", [
-            "-c", "Add :\(dyldEntitlement) bool true", plist.path(percentEncoded: false),
-        ])
+        // Add fails on a key the loader already carries, which leaves that key as it was
+        for key in [dyldEntitlement, audioInputEntitlement] {
+            _ = try Shell.run("/usr/libexec/PlistBuddy", [
+                "-c", "Add :\(key) bool true", plist.path(percentEncoded: false),
+            ])
+        }
 
         try keepClean(loader)
         let target = signingTarget(for: loader)

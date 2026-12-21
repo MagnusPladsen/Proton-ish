@@ -131,8 +131,9 @@ async function showAllCases(form) {
   let { g, sent, r } = openPage(form, BUILDS);
   t.ok(row(r(), label) && row(r(), label).props.checked === false, 'off by default');
   const secs = r().filter(x => x.type === 'Section').map(x => x.props.label);
-  t.ok(secs.indexOf('Proton-ish') >= 0 && secs.indexOf('Proton-ish') < secs.indexOf('Default Compatibility Settings'),
-       `in its own section above the defaults (${secs.join(', ')})`);
+  t.ok(secs.indexOf('Proton-ish') >= 0 && secs.indexOf('Proton-ish') === secs.length - 1
+       && secs.indexOf('Miscellaneous') < secs.indexOf('Proton-ish'),
+       `in its own section after the default compatibility settings (${secs.join(', ')})`);
   row(r(), label).props.onChange(true);
   await settle(); await settle();
   t.ok(sent.length === 1 && sent[0].route === 'Protonish.SetShowAllPlugins#1' && sent[0].appid === 1,
@@ -146,6 +147,67 @@ async function showAllCases(form) {
   row(r(), label).props.onChange(true);
   await settle(); await settle();
   t.ok(g.MSCXShowAllPlugins === false && row(r(), label).props.checked === false, 'refused stays off');
+  return t.failed;
+}
+
+async function pluginDefaultCases(form) {
+  const t = runner(form + ' plugin defaults');
+  if (form === 'component') return t.failed;
+  const WIN = 'Enable Plugins for All Windows Games';
+  const MAC = 'Enable Plugins for All macOS Games';
+  const sec = (ns, l) => ns.find(x => x.type === 'Section' && x.props.label === l);
+  const rows = (ns, l) => { const s = sec(ns, l); return s ? [].concat(s.props.children).map(x => x.props.label) : []; };
+  let { g, sent, r } = openPage(form, BUILDS);
+  t.ok(!sec(r(), WIN) && !sec(r(), MAC), 'no plugins, no sections');
+  const live = f => ({ s: 0, h: 0, r: { NOTPROTON_OFF: 0 }, f, v: [], x: {}, y: {}, m: [], e: [], en: 0 });
+  g.MSCXLive = live([
+    { k: 'NOTPROTON_W', l: 'Windows', on: '1', off: '', dep: '', d: 'For Windows', gr: 'Group', de: 1 },
+    { k: 'NOTPROTON_BOTH', l: 'Both', on: '1', off: '', dep: '', d: '', cw: ['rosetta', 'native'], rq: '/x.dylib', pd: 2, de: 3 },
+    { k: 'NOTPROTON_ALL', l: 'All', on: '1', off: '', dep: '', d: '', cw: ['*'], rq: '/x.dylib', de: 3 },
+    { k: 'NOTPROTON_MACRES', l: 'Mac reserved', on: '1', off: '', dep: '', d: '', cw: ['native'], rq: '/x.dylib',
+      ev: ['DYLD_FALLBACK_LIBRARY_PATH=/l'] },
+    { k: 'NOTPROTON_MACRN', l: 'Mac staged', on: '1', off: '', dep: '', d: '', cw: ['native'], rq: '/x.dylib', rn: 1 },
+    { k: 'NOTPROTON_CHILD', l: 'Child', on: '1', off: '', dep: 'NOTPROTON_W', d: '', de: 1 },
+    { k: 'NOTPROTON_MACKID', l: 'Mac kid', on: '1', off: '', dep: 'NOTPROTON_MACRES', d: '', ev: ['K=1'], de: 2 },
+    { k: 'NOTPROTON_PICK', l: 'Pick', on: '1', off: '', dep: '', d: '', ty: 'choice', ch: [] },
+    { k: 'NOTPROTON_ZERO', l: 'Zero', on: '0', off: '', dep: '', d: '' },
+    { k: 'NOTPROTON_OFF', l: 'Missing', on: '1', off: '', dep: '', d: '', de: 1 },
+  ]);
+  t.ok(rows(r(), WIN).join('|') === 'Windows|Both|All|Child', `rows the dylib marks for Windows games are offered there (${rows(r(), WIN).join('|')})`);
+  t.ok(rows(r(), MAC).join('|') === 'Both|All|Mac kid', `and the ones it marks for macOS games there (${rows(r(), MAC).join('|')})`);
+  const secs = r().filter(x => x.type === 'Section').map(x => x.props.label);
+  t.ok(secs.indexOf('Miscellaneous') >= 0 && secs.indexOf('Miscellaneous') < secs.indexOf('Proton-ish')
+       && secs.indexOf('Proton-ish') + 1 === secs.indexOf(WIN) && secs.indexOf(WIN) < secs.indexOf(MAC),
+       `after the default compatibility settings, right under Proton-ish (${secs.join(', ')})`);
+  const tog = (l, name) => [].concat(sec(r(), l).props.children).find(x => x.props.label === name);
+  t.ok(tog(WIN, 'Windows').props.description === 'Group', 'a row is described by its group');
+  t.ok(tog(WIN, 'Child').props.indentLevel === 1, 'a sub-option sits under its parent');
+  t.ok(tog(WIN, 'Both').props.checked === false && tog(MAC, 'Both').props.checked === true, 'each section shows its own bit');
+  tog(WIN, 'Both').props.onChange(true);
+  await settle(); await settle();
+  t.ok(sent.length === 1 && sent[0].route === 'Protonish.SetPluginDefault#1' && sent[0].appid === 3
+       && sent[0].text === 'NOTPROTON_BOTH', `turning it on for Windows keeps macOS (${JSON.stringify(sent)})`);
+  t.ok(tog(WIN, 'Both').props.checked === true, 'and shows as on');
+  tog(MAC, 'Both').props.onChange(false);
+  await settle(); await settle();
+  t.ok(sent[1] && sent[1].appid === 1, 'turning macOS off keeps Windows');
+
+  g.MSCXLive = Object.assign(live([{ k: 'NOTPROTON_OFF', l: 'Missing', on: '1', off: '', dep: '', d: '', pd: 1 }]),
+                              { o: [['NOTPROTON_GONE', 3]] });
+  delete g.MSCXPluginDefaults;
+  t.ok(rows(r(), WIN).join('|') === 'NOTPROTON_GONE (Not Installed)|Missing (Not Installed)',
+       `a removed plugin or one missing its files still shows while it is on (${rows(r(), WIN).join('|')})`);
+  t.ok(rows(r(), MAC).join('|') === 'NOTPROTON_GONE (Not Installed)', 'in the sections it is on for');
+  sent.length = 0;
+  tog(WIN, 'NOTPROTON_GONE (Not Installed)').props.onChange(false);
+  await settle(); await settle();
+  t.ok(sent[0] && sent[0].appid === 2 && sent[0].text === 'NOTPROTON_GONE', 'and can be turned off there');
+  t.ok(rows(r(), WIN).join('|') === 'Missing (Not Installed)', 'after which it goes');
+  ({ g, sent, r } = openPage(form, BUILDS, { reply: () => REFUSED }));
+  g.MSCXLive = live([{ k: 'NOTPROTON_W', l: 'Windows', on: '1', off: '', dep: '', d: '', de: 1 }]);
+  tog(WIN, 'Windows').props.onChange(true);
+  await settle(); await settle();
+  t.ok(sent.length === 1 && tog(WIN, 'Windows').props.checked === false, 'refused stays off');
   return t.failed;
 }
 
@@ -595,6 +657,7 @@ for (const form of Object.keys(FORMS)) {
   failed += await showAllCases(form);
   failed += await fixNoticeCases(form);
   failed += await refusedCases(form);
+  failed += await pluginDefaultCases(form);
 }
 return failed;
 }

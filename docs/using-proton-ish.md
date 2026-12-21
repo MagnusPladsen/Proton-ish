@@ -82,6 +82,9 @@ Steam launches (a mod launcher, say), optionally from another folder.
   support for Rumble/Haptics when using Steam Input** on the Status screen). Proton-ish has not characterised them
   beyond a game launching. If a controller is seen twice or not at all, try the game's **Disable hidraw** option in its
   Proton-ish settings, and report what you see.
+- **Steam Input on macOS 27.3.** Steam Input needs Steam added under System Settings → Privacy & Security → System &
+  App Protection Override, with or without Proton-ish. Installing Proton-ish can reset Steam's earlier permissions; if
+  it does, add Steam there again. The app tells you when that happens.
 - **Languages.** The app is in English, Italian and Simplified Chinese. Some of the strings Proton-ish adds
   (Highball, engines, licences, game fixes) still show in English in Italian until someone translates them.
 

@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same PR replaces its queued macOS jobs instead of adding to the queue; other
+# runs (main, releases) each get their own group so none is dropped
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('app-pr-{0}', github.ref) || format('app-{0}', github.run_id) }}
+  cancel-in-progress: true
+
 env:
   DOBBY_COMMIT: "5dfc8546954ce3b3198132ab13fddb89ee92cdd7"
   FONT_TOOLS: "afdko==4.0.3 fonttools==4.66.1"
@@ -169,6 +175,7 @@ jobs:
           make -s defaults-check
           make -s compatpage-check
           make -s defaults-drift
+          make -s plugin-defaults-parity
           make -s shortcutcheck
           make -s launch-shell
           make -s pluginlaunch-check

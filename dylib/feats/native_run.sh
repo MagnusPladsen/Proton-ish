@@ -8,29 +8,7 @@ np_say() {
   echo "$*" >> "$np_log" 2>&1 || true
 }
 
-# Same check as np_macho_has_arch in compat_run.sh.
-np_macho_has_arch() {
-  case "$2" in
-    (x86_64) np_mh_le=07000001 np_mh_be=01000007 ;;
-    (*) np_mh_le=0c000001 np_mh_be=0100000c ;;
-  esac
-  np_mh=$(od -An -v -tx1 -N8 "$1" 2>/dev/null | tr -d ' \n')
-  case "$np_mh" in
-    (cffaedfe"$np_mh_le") return 0 ;;
-    (cafebabe*) np_mh_size=20 ;;
-    (cafebabf*) np_mh_size=32 ;;
-    (*) return 1 ;;
-  esac
-  np_mh_n=$((0x${np_mh#cafebab?}))
-  [ "$np_mh_n" -le 16 ] || np_mh_n=16
-  np_mh_i=0
-  while [ "$np_mh_i" -lt "$np_mh_n" ]; do
-    [ "$(od -An -v -tx1 -j $((8 + np_mh_i * np_mh_size)) -N4 "$1" 2>/dev/null | tr -d ' \n')" \
-      != "$np_mh_be" ] || return 0
-    np_mh_i=$((np_mh_i + 1))
-  done
-  return 1
-}
+# np-plugin-rules
 
 [ "${1-}" != getcompatpath ] || { printf '%s\n' "${2-}"; exit 0; }
 
@@ -125,6 +103,95 @@ while [ -n "$np_rest" ]; do
   fi
 done
 
+np_tool_name=np-native
+np_flavor=native
+np_feat_os=macos
+np_support="$HOME/Library/Application Support/protonish"
+np_saved_libs=$np_plugins
+app_id=${STEAM_COMPAT_APP_ID-}
+np_feat_defaults=$(np_feat_defaults_read)
+
+np_native_on() {
+  [ "$2" -le 32 ] || return 1
+  np_conf_has "$np_conf_feat_table" "$1" || return 1
+  case " $np_skipped " in (*" $1 "*) return 1 ;; esac
+  np_feat_for_tool "$1" || return 1
+  if [ "$2" -eq 0 ] || [ "$(np_feat_first "$1" type)" != button ]; then
+    np_feat_switched "$1" || return 1
+  fi
+  np_feat_adep=$(np_feat_first "$1" depends)
+  [ -z "$np_feat_adep" ] || np_native_on "$np_feat_adep" $(($2 + 1))
+}
+
+np_default_load() {
+  np_lib=""
+  if [ "$(np_feat_first "$1" inject)" = 1 ]; then
+    np_lib=$(np_feat_requires "$1")
+    if [ -z "$np_lib" ]; then
+      np_why="a file it requires is missing"
+    elif [ "${np_lib#*:}" != "$np_lib" ]; then
+      np_why="$np_lib has a colon in its path"
+    elif ! np_macho_has_arch "$np_lib" x86_64 && ! np_macho_has_arch "$np_lib" arm64; then
+      np_why="$np_lib isn't a macOS library"
+    elif [ -n "$np_arch" ] && ! np_macho_has_arch "$np_lib" "$np_arch"; then
+      np_why="$np_lib has no $np_arch code"
+    else
+      np_why=""
+    fi
+    if [ -n "$np_why" ]; then
+      [ -n "${np_quiet-}" ] || np_say "skipped $1 because $np_why"
+      return 1
+    fi
+  fi
+  np_envs=""
+  while IFS= read -r np_e; do
+    [ -z "$np_e" ] || np_default_env "$np_e"
+  done <<NP_ENV
+$(np_conf_values "$np_conf_feat_table" "$1" env)
+NP_ENV
+}
+
+np_default_env() {
+  np_n=${1%%=*}
+  np_o=$(np_feat_env_expand "$1")
+  np_o=${np_o#*=}
+  eval "np_c=\${$np_n-}"
+  # shellcheck disable=SC2154 # eval assigns np_c above
+  case "$np_n" in
+    (*_PATH) case ":$np_c:" in (*":$np_o:"*) ;; (*) np_o="${np_c:+$np_c:}$np_o" ;; esac ;;
+  esac
+  np_envs="$np_envs$np_n=$np_o
+"
+}
+
+np_skipped=""
+for np_id in $np_feat_defaults; do
+  np_feat_defaulted "$np_id" || continue
+  if ! np_native_on "$np_id" 0; then
+    eval "np_v=\${$np_id-}"
+    # shellcheck disable=SC2154 # eval assigns np_v above
+    [ -z "$np_v" ] || np_feat_switched "$np_id" || np_say "$np_id is turned off for this game"
+    continue
+  fi
+  np_default_load "$np_id" || np_skipped="$np_skipped $np_id"
+done
+np_quiet=1
+for np_id in $np_feat_defaults; do
+  np_feat_defaulted "$np_id" || continue
+  np_native_on "$np_id" 0 || continue
+  np_default_load "$np_id" || continue
+  case ":$np_plugins:" in
+    (*":$np_lib:"*) ;;
+    (*) [ -z "$np_lib" ] || np_plugins="${np_plugins:+$np_plugins:}$np_lib" ;;
+  esac
+  while IFS= read -r np_e; do
+    [ -z "$np_e" ] || export "${np_e%%=*}=${np_e#*=}"
+  done <<NP_ENV
+$np_envs
+NP_ENV
+  np_say "$np_id is on by default"
+done
+
 np_inserts=${STEAM_DYLD_INSERT_LIBRARIES-}
 [ -z "$np_plugins" ] || np_inserts="${np_inserts:+$np_inserts:}$np_plugins"
 np_say "overlay: ${STEAM_DYLD_INSERT_LIBRARIES:-none}"
@@ -145,13 +212,18 @@ if [ -n "$np_inserts" ]; then
   export STEAM_DYLD_INSERT_LIBRARIES="$np_inserts"
 fi
 
-# A bundle with no executable to find still goes through open, which only passes DYLD_* given with --env.
+# open only passes the environment given with --env.
 if [ -n "$np_open" ]; then
-  if [ -n "$np_inserts" ]; then
-    set -- -n -W --env "DYLD_INSERT_LIBRARIES=$np_inserts" -a "$np_open" --args "$@"
-  else
-    set -- -n -W -a "$np_open" --args "$@"
-  fi
+  set -- -a "$np_open" --args "$@"
+  for np_n in $(np_conf_ids "$np_conf_feat_table" | while IFS= read -r np_id; do
+      np_conf_values "$np_conf_feat_table" "$np_id" env | sed 's/=.*//'
+    done | LC_ALL=C sort -ru); do
+    ! np_env_reserved "$np_n" || continue
+    eval "np_v=\${$np_n+1}"
+    [ -z "$np_v" ] || eval "set -- --env \"$np_n=\${$np_n}\" \"\$@\""
+  done
+  [ -z "$np_inserts" ] || set -- --env "DYLD_INSERT_LIBRARIES=$np_inserts" "$@"
+  set -- -n -W "$@"
   unset np_log np_inserts np_open
   exec open "$@"
 fi

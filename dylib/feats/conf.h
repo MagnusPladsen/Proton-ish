@@ -62,6 +62,7 @@ typedef struct {
 int np_conf_launch(const char *v, np_conf_launch_t *out);
 
 // Keep in sync with np_feat_for_tool in compat_run.sh.
+int np_conf_tools_rec(const np_conf_rec_t *list, int count, int r);
 int np_conf_for_tool(const np_conf_rec_t *list, int count, int r, const char *tool, const char *flavor);
 
 typedef struct {
@@ -104,5 +105,7 @@ void np_conf_read_langs(const char *root, const char *shown_root, const char *pl
 #define NP_CONF_NO_MEMORY     "out-of-memory"
 #define NP_CONF_BAD_NAME      "bad-name"
 #define NP_CONF_NOT_OWN       "not-in-plugin"
+#define NP_CONF_NOT_FOR_TYPE  "not-for-type"
+#define NP_CONF_BUTTON_SHAPE  "button-shape"
 
 #endif
