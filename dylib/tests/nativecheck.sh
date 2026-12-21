@@ -105,6 +105,16 @@ ok "a bundle with no executable to find is opened, with the insert handed over a
    "-n -W --env DYLD_INSERT_LIBRARIES=$L/o.dylib:$L/p.dylib -a $work/Odd.app --args -novid"
 ok "and with nothing to insert no --env is passed at all" \
    "$(bundle Odd.app '' '' -novid)" "-n -W -a $work/Odd.app --args -novid"
+printf '[NOTPROTON_OENV]\nlabel = Env\ncompatible_with = native\nenv = OENV_B=1\nenv = OENV_A=1\nenv = HOME=/x\n' > "$plugins/72-oenv.conf"
+ok "a plugin's variables set for the game go to open as --env too" \
+   "$(env -i PATH="$work/bin:$PATH" HOME="$work/home" NP_TEST_OUT="$work/got" OENV_A='a b' OENV_B=2 \
+        sh "$script" waitforexitandrun "$work/Odd.app"; cat "$work/got")" \
+   "-n -W --env OENV_A=a b --env OENV_B=2 -a $work/Odd.app --args"
+ok "but not ones that aren't set, or that Proton-ish keeps for itself" \
+   "$(env -i PATH="$work/bin:$PATH" HOME="$work/home" NP_TEST_OUT="$work/got" OENV_B=2 \
+        sh "$script" waitforexitandrun "$work/Odd.app"; cat "$work/got")" \
+   "-n -W --env OENV_B=2 -a $work/Odd.app --args"
+rm -f "$plugins/72-oenv.conf"
 
 env -i PATH="$work/bin:$PATH" HOME="$work/home" NP_TEST_OUT="$work/got" \
   sh "$script" waitforexitandrun "$work/Game.app/Contents/MacOS/Game" -novid
@@ -201,6 +211,199 @@ mkdir -p "${lsp%/*}"
   -c "Add :Architectures(arm64):com.test.uni:0 string bookmark" \
   -c "Add :Architectures(arm64):com.test.uni:1 string x86_64" "$lsp" >/dev/null
 ok "and so is Open using Rosetta" "$(picked "$work/Uni.app")" "-x86_64"
+
+cat > "$work/envs.sh" <<'ENVS'
+#!/bin/bash
+[ -n "${DYLD_INSERT_LIBRARIES-}" ] || DYLD_INSERT_LIBRARIES=${STEAM_DYLD_INSERT_LIBRARIES-}
+printf '%s|%s|%s' "${DYLD_INSERT_LIBRARIES-}" "${DFLT_SET-}" "${DFLT_PATH-}" > "$NP_TEST_OUT"
+ENVS
+chmod +x "$work/envs.sh"
+pdf="$work/home/Library/Application Support/protonish/plugin-defaults"
+cp "$L/o.dylib" "$L/d.dylib"
+cat > "$plugins/70-dflt.conf" <<EOF
+[NOTPROTON_NDFLT]
+label = Default
+compatible_with = native
+inject = 1
+requires = $L/d.dylib
+env = DFLT_SET=~/x
+env = DFLT_PATH=\$HOME/y
+
+[NOTPROTON_NDFLT_WIN]
+label = Windows only
+inject = 1
+requires = $L/p2.dylib
+
+[NOTPROTON_NDFLT_APP]
+label = One game
+compatible_with = np-native
+apps = 220
+env = DFLT_SET=app
+
+[NOTPROTON_NDFLT_BAD]
+label = Reserved
+compatible_with = native
+env = DYLD_LIBRARY_PATH=/x
+EOF
+dflt() {
+  env -i PATH="$PATH" HOME="$work/home" NP_TEST_OUT="$work/got" STEAM_COMPAT_APP_ID=10 "$@" \
+    sh "$script" waitforexitandrun "$work/envs.sh"
+  cat "$work/got"
+}
+H=$(cd "$work/home" && pwd)
+printf 'macos NOTPROTON_NDFLT\nmacos NOTPROTON_NDFLT_WIN\nwindows NOTPROTON_P1\n' > "$pdf"
+ok "a row on by default for macOS games goes in with its variables" \
+   "$(dflt HOME="$H" NOTPROTON_PLUGIN_LIBS="$L/p.dylib")" "$L/p.dylib:$L/d.dylib|$H/x|$H/y"
+ok "once, when the game already has it" \
+   "$(dflt HOME="$H" NOTPROTON_PLUGIN_LIBS="$L/d.dylib" DFLT_PATH=/a)" "$L/d.dylib|$H/x|/a:$H/y"
+ok "a game turns it off with the row's key" \
+   "$(dflt HOME="$H" NOTPROTON_NDFLT=0)" "||"
+ok "but not with its on value" \
+   "$(dflt HOME="$H" NOTPROTON_NDFLT=1)" "$L/d.dylib|$H/x|$H/y"
+printf 'macos NOTPROTON_NDFLT_APP\nmacos NOTPROTON_NDFLT_BAD\n' > "$pdf"
+ok "a row for some games stays off for the others" "$(dflt)" "||"
+ok "and is on for those" "$(dflt STEAM_COMPAT_APP_ID=220)" "|app|"
+ok "a row setting a variable the tool keeps for itself can't be on by default" \
+   "$(grep -c "NOTPROTON_NDFLT_BAD" "$work/home/Library/Application Support/protonish/protonish-native.log")" "0"
+printf 'not a dylib\n' > "$L/pe.dylib"
+cat > "$plugins/71-dflt2.conf" <<EOF
+[NOTPROTON_NPE]
+label = Windows DLL
+compatible_with = native
+inject = 1
+requires = $L/pe.dylib
+
+[NOTPROTON_NP1]
+label = Path one
+compatible_with = native
+env = DFLT_PATH=/one
+
+[NOTPROTON_NP2]
+label = Path two
+compatible_with = native
+env = DFLT_PATH=/two
+EOF
+printf 'macos NOTPROTON_NPE\n' > "$pdf"
+ok "a row whose file isn't a macOS library is left out" "$(dflt HOME="$H")" "||"
+ok "and that is logged" \
+   "$(grep -c "skipped NOTPROTON_NPE because $L/pe.dylib isn't a macOS library" "$work/home/Library/Application Support/protonish/protonish-native.log")" "1"
+printf 'macos NOTPROTON_NP1\nmacos NOTPROTON_NP2\n' > "$pdf"
+ok "two rows adding to one _PATH both land" "$(dflt HOME="$H" DFLT_PATH=/a)" "||/a:/one:/two"
+rm -f "$pdf" "$plugins/71-dflt2.conf" "$plugins/70-dflt.conf" "$L/pe.dylib"
+
+
+cat > "$plugins/73-sub.conf" <<EOF
+[NOTPROTON_NSUB]
+label = Sub
+compatible_with = native
+depends = NOTPROTON_NPARENT
+env = SUB_SET=1
+
+[NOTPROTON_NPARENT]
+label = Parent
+compatible_with = native
+env = DFLT_SET=parent
+EOF
+sub() {
+  env -i PATH="$PATH" HOME="$work/home" NP_TEST_OUT="$work/got" STEAM_COMPAT_APP_ID=10 "$@" \
+    sh "$script" waitforexitandrun "$work/sub.sh"
+  cat "$work/got"
+}
+cat > "$work/sub.sh" <<'SUB'
+#!/bin/bash
+printf '%s|%s' "${DFLT_SET-}" "${SUB_SET-}" > "$NP_TEST_OUT"
+SUB
+chmod +x "$work/sub.sh"
+printf 'macos NOTPROTON_NSUB\nmacos NOTPROTON_NPARENT\n' > "$pdf"
+ok "a sub-option on by default goes in with its parent, named first or not" "$(sub)" "parent|1"
+printf 'macos NOTPROTON_NSUB\n' > "$pdf"
+ok "and stays out while the parent is off" "$(sub)" "|"
+ok "but goes in when the game turns the parent on itself" "$(sub DFLT_SET=parent)" "parent|1"
+printf 'macos NOTPROTON_NSUB\nmacos NOTPROTON_NPARENT\n' > "$pdf"
+ok "a game turning the parent off keeps it out too" "$(sub NOTPROTON_NPARENT=0)" "|"
+rm -f "$pdf" "$plugins/73-sub.conf"
+
+cat > "$plugins/74-sub2.conf" <<EOF
+[NOTPROTON_NHP]
+label = Home parent
+compatible_with = native
+env = DFLT_SET=~/p
+
+[NOTPROTON_NHC]
+label = Home child
+depends = NOTPROTON_NHP
+env = SUB_SET=home
+
+[NOTPROTON_NDP]
+label = Data parent
+compatible_with = native
+requires = $L/o.dylib
+env = DFLT_SET=data
+
+[NOTPROTON_NDC]
+label = Data child
+depends = NOTPROTON_NDP
+env = SUB_SET=data
+
+[NOTPROTON_ENV_NSLIDE]
+label = Slider parent
+type = slider
+min = 0
+max = 10
+compatible_with = native
+
+[NOTPROTON_NSC]
+label = Slider child
+depends = NOTPROTON_ENV_NSLIDE
+env = SUB_SET=slide
+
+[NOTPROTON_NGP]
+label = Grandparent
+compatible_with = native
+env = DFLT_SET=gp
+
+[NOTPROTON_NGM]
+label = Middle
+depends = NOTPROTON_NGP
+env = MID=1
+
+[NOTPROTON_NGC]
+label = Grandchild
+depends = NOTPROTON_NGM
+env = SUB_SET=gc
+EOF
+printf 'macos NOTPROTON_NHC\n' > "$pdf"
+ok "a parent the game turned on with a home path counts as on" "$(sub HOME="$H" DFLT_SET="$H/p")" "$H/p|home"
+printf 'macos NOTPROTON_NDC\n' > "$pdf"
+ok "a parent whose requires isn't injected is on by its variables" "$(sub DFLT_SET=data)" "data|data"
+printf 'macos NOTPROTON_NSC\n' > "$pdf"
+ok "a parent holding a value counts as on" "$(sub NSLIDE=3)" "|slide"
+ok "and one on Default doesn't" "$(sub)" "|"
+printf 'macos NOTPROTON_NGC\n' > "$pdf"
+ok "a sub-option of a sub-option needs both above it" "$(sub MID=1)" "|"
+ok "and goes in once both are on" "$(sub MID=1 DFLT_SET=gp)" "gp|gc"
+ok "a sub-option takes the tools its parent names" \
+   "$(grep -c 'NOTPROTON_NGC is on by default' "$work/home/Library/Application Support/protonish/protonish-native.log")" "1"
+rm -f "$pdf" "$plugins/74-sub2.conf"
+
+cat > "$plugins/75-typed.conf" <<EOF
+[NOTPROTON_NPICK]
+label = Picker
+type = choice
+choice = a
+choice = b
+compatible_with = native
+
+[NOTPROTON_NPC]
+label = Picker child
+depends = NOTPROTON_NPICK
+env = SUB_SET=pick
+EOF
+printf 'macos NOTPROTON_NPC\n' > "$pdf"
+ok "a parent holding a value under its own key counts as on" "$(sub NOTPROTON_NPICK=a)" "|pick"
+rm -f "$pdf" "$plugins/75-typed.conf"
+
+
 
 own="$work/home/Library/Application Support/protonish/ownlaunch"
 cat > "$own" <<'OWN'

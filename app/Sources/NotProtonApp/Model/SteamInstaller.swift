@@ -40,6 +40,7 @@ struct InstallOutcome: Sendable {
     let backedUpPlist: Bool
     let bridgeStaged: Int
     var permissionsResetFailed = false
+    var permissionsReset = false
 }
 
 enum SteamInstaller {
@@ -166,6 +167,7 @@ enum SteamInstaller {
 
         var backedUp = false
         var resetFailed = false
+        var reset = false
         if patching {
             report(.settingInsert)
             backedUp = try backUpPlist(plist, into: backups)
@@ -189,6 +191,7 @@ enum SteamInstaller {
             let signed = requirement(app)
             if SignedRequirement.needsReset(prior: priorRequirement,
                                             recorded: SignedRequirement.read(at: signedRequirement), signed: signed) {
+                reset = true
                 if !resetPermissions() { resetFailed = true }
             }
             if let signed {
@@ -232,7 +235,8 @@ enum SteamInstaller {
             signatureDatabases: payload.signatures.count,
             backedUpPlist: backedUp,
             bridgeStaged: bridgeResult.staged.count,
-            permissionsResetFailed: resetFailed
+            permissionsResetFailed: resetFailed,
+            permissionsReset: reset
         )
     }
 

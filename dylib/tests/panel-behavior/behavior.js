@@ -185,6 +185,56 @@ for (const form of Object.keys(FORMS)) {
   }
 
   {
+    const DFLT = JSON.stringify([
+      { k: 'NOTPROTON_DW', l: 'Dw', on: '1', off: '', dep: '', d: '', rn: 1, pd: 1, de: 1 },
+      { k: 'NOTPROTON_DP', l: 'Dp', on: '1', off: '', dep: '', d: '', cw: ['rosetta', 'fex', 'native', 'fexmac'],
+        rq: '/lib/d.dylib', ar: 3, ev: ['D=1'], pd: 3, de: 3 },
+      { k: 'NOTPROTON_DRES', l: 'Dres', on: '1', off: '', dep: '', d: '', cw: ['native'],
+        rq: '/lib/d.dylib', ar: 3, ev: ['DYLD_FALLBACK_LIBRARY_PATH=/l'], pd: 2 },
+      { k: 'NOTPROTON_DOFF', l: 'Doff', on: '1', off: 'no', dep: '', d: '', rn: 1, pd: 1, de: 1 },
+      { k: 'NOTPROTON_DAPP', l: 'Dapp', on: '1', off: '', dep: '', d: '', rn: 1, ap: ['1'], pd: 1, de: 1 },
+      { k: 'NOTPROTON_DSUB', l: 'Dsub', on: '1', off: '', dep: 'NOTPROTON_DW', d: '', rn: 1, pd: 1, de: 1 },
+    ]).replace(/"(\w+)":/g, '$1:');
+    const tools = ['protonish', 'protonish-26.3'];
+    const g = liveList(DFLT, ['np-native', 'fexmac']);
+    const { render: PD, written: dw } = panel(emit, form, g, { feats: DFLT, tools, showAll: true,
+      flavors: ['protonish=rosetta', 'protonish-26.3=rosetta', 'np-native=native', 'fexmac=macos'] });
+    const row = (l, opts, tool = 'protonish-26.3') =>
+      walk(PD({ details: details(opts, { strCompatToolName: tool }) })).find(x => x.props && x.props.label === l);
+    const wrote = f => { dw.length = 0; f(); return dw.length ? dw[0].opts : null; };
+
+    t.ok(row('Dw', '').props.checked, 'a row on by default for Windows games reads as on with no launch option');
+    t.ok(wrote(() => row('Dw', '').props.onChange(false)) === 'NOTPROTON_DW=0 %command%',
+         'switching it off writes 0 for its key');
+    t.ok(!row('Dw', 'NOTPROTON_DW=0 %command%').props.checked, 'which reads as off');
+    t.ok(wrote(() => row('Dw', 'NOTPROTON_DW=0 %command%').props.onChange(true)) === '',
+         'and switching it on again leaves no launch option');
+    t.ok(wrote(() => row('Doff', '').props.onChange(false)) === 'NOTPROTON_DOFF=no %command%',
+         'a row with an off value writes that instead');
+    t.ok(!row('Dapp', '').props.checked, 'a row for other games is not on by default for this one');
+    t.ok(row('Dsub', '').props.checked, 'a sub-option on by default is on while its parent is');
+    t.ok(!row('Dsub', 'NOTPROTON_DW=0 %command%'), 'and goes with the parent when the game turns that off');
+    t.ok(wrote(() => row('Dsub', '').props.onChange(false)) === 'NOTPROTON_DSUB=0 %command%',
+         'it can be turned off on its own');
+    t.ok(row('Dp', '').props.checked, 'a row the launch options can carry reads as on too');
+    t.ok(wrote(() => row('Dp', '').props.onChange(false)) === 'NOTPROTON_DP=0 %command%',
+         'and switching it off writes only the key');
+    t.ok(wrote(() => row('Dp', 'NOTPROTON_DP=0 %command%').props.onChange(true)) === '',
+         'switching it back on clears that');
+    t.ok(row('Dp', '', 'np-native').props.checked, 'a game on Native (with plugins) follows the macOS bit');
+    t.ok(wrote(() => row('Dp', '', 'np-native').props.onChange(false)) === '/usr/bin/env NOTPROTON_DP=0 %command%',
+         'and is turned off the same way');
+    t.ok(row('Dp', 'NOTPROTON_DP=1 %command%', 'np-native').props.checked,
+         'as does one whose key holds its on value, which the native tool also runs with');
+    t.ok(!row('Dres', '', 'np-native').props.checked,
+         'a row the dylib doesn\'t mark for macOS games is not on by default there');
+    t.ok(!row('Dp', '', 'fexmac').props.checked, 'a macOS tool of someone else\'s has no defaults');
+    g.MSCXPluginDefaults = { NOTPROTON_DW: 0 };
+    t.ok(!row('Dw', '').props.checked, 'a default Settings has just turned off is off');
+    delete g.MSCXPluginDefaults;
+  }
+
+  {
     const ARCH = JSON.stringify([
       { k: 'NOTPROTON_ARM', l: 'Arm', on: '1', off: '', dep: '', d: '', cw: ['*'], rq: '/lib/arm.dylib', ar: 2 },
       { k: 'NOTPROTON_INTEL', l: 'Intel', on: '1', off: '', dep: '', d: '', cw: ['*'], rq: '/lib/x.dylib', ar: 1 },
@@ -255,6 +305,107 @@ for (const form of Object.keys(FORMS)) {
          'a pick made under one of ours still shows on another tool, with only Remove');
     other.find(x => x.props.children === 'Remove').props.onClick();
     t.ok(vwritten.at(-1).opts === '', 'and Remove there takes the wrapper out');
+  }
+
+  const PBUTTONS = JSON.stringify([
+    { k: 'NOTPROTON_HUD', l: 'Hud', on: '1', off: '', dep: '', d: '', cw: ['*'],
+      rq: '/lib/libhud.dylib', ev: ['HUD=1'] },
+    { k: 'NOTPROTON_HUD_FOLDER', l: 'HUD presets', on: '1', off: '', dep: 'NOTPROTON_HUD', d: 'Saved layouts.',
+      ba: [{ op: '/Users/x/presets' }], bl: ['Show'], ty: 'button' },
+    { k: 'NOTPROTON_GUIDE', l: 'Guide', on: '1', off: '', dep: '', d: '', cw: ['*'],
+      ba: [{ op: 'https://example.com/guide', ow: 1 }], ty: 'button' },
+    { k: 'NOTPROTON_GONE', l: 'Gone', on: '1', off: '', dep: '', d: '', cw: ['*'],
+      ba: [{ op: '/Users/x/gone' }], ty: 'button' },
+    { k: 'NOTPROTON_PAIR', l: 'Pair', on: '1', off: '', dep: '', d: 'Two of them.', cw: ['*'],
+      ba: [{ op: '/Users/x/presets' }, { op: 'https://example.com/pair', ow: 1 }], bl: ['Show', 'Help'], ty: 'button',
+      tr: { fr: { bl: ['Montrer'] } } },
+    { k: 'NOTPROTON_TOOLS', l: 'Tools', on: '1', off: '', dep: '', d: 'Three of them.', cw: ['*'],
+      ba: [{ op: '/Users/x/presets' }, { r: 1 }, { r: 1 }], bl: ['Mods', 'Settings', 'Reset'], ty: 'button' },
+    { k: 'NOTPROTON_FOUR', l: 'Four', on: '1', off: '', dep: '', d: '', cw: ['*'],
+      ba: [{ r: 1 }, { r: 1 }, { r: 1 }, { r: 1 }], bl: ['A', 'B', 'C', 'D'], ty: 'button' },
+    { k: 'NOTPROTON_FIXED', l: 'Fixed', on: '1', off: '', dep: '', d: '', cw: ['*'],
+      ba: [{ r: 1 }], ty: 'button', ms: 1 },
+    { k: 'NOTPROTON_UNDER_GONE', l: 'Under gone', on: '1', off: '', dep: 'NOTPROTON_GONE', d: '' },
+    { k: 'NOTPROTON_UNDER_PRESETS', l: 'Under presets', on: '1', off: '', dep: 'NOTPROTON_HUD_FOLDER', d: '' },
+  ]).replace(/"(\w+)":/g, '$1:');
+  {
+    const live = liveList(PBUTTONS, ['fexmac']);
+    live.MSCXLive.r = { NOTPROTON_GONE: 0, NOTPROTON_TOOLS: 3 };
+    const ran = [];
+    live.MSCXSpecifyRoute = (r, a, x) => { ran.push(r + ' ' + a + ' ' + x); return Promise.resolve({ BSuccess: () => true }); };
+    const { render: PB, written: bwritten, opened } = panel(emit, form, live, { feats: PBUTTONS });
+    const on = 'NOTPROTON_HUD=1 %command%';
+    const ns = opts => walk(PB({ details: details(opts) }));
+    const field = (opts, label) => ns(opts).find(x => x.type === 'Field' && x.props.label === label);
+    const pair = (opts, label) => ns(opts).find(x => x.type === 'Fragment' && Array.isArray(x.props.children)
+                                                && x.props.children[0].props.label === label);
+    const buttons = (opts, label) => walk(pair(opts, label) || field(opts, label)).filter(x => x.type === 'Button');
+    const button = (opts, label) => buttons(opts, label)[0];
+    t.ok(!field('', 'HUD presets') && !!field(on, 'HUD presets'),
+         'a button under a toggle shows only while the toggle is on');
+    t.ok(field(on, 'HUD presets').props.description === 'Saved layouts.' &&
+         button(on, 'HUD presets').props.children === 'Show',
+         'with its description and its own text on the button');
+    t.ok(button('', 'Guide').props.children === 'Open', 'a button with no text of its own says Open');
+    bwritten.length = 0;
+    button(on, 'HUD presets').props.onClick();
+    button('', 'Guide').props.onClick();
+    t.ok(JSON.stringify(opened) === '["folder /Users/x/presets","page https://example.com/guide"]',
+         'clicking opens the folder in Finder and the page in the browser');
+    t.ok(bwritten.length === 0, 'and changes nothing in the launch options');
+    t.ok(button('', 'Gone').props.disabled === true && button('', 'Guide').props.disabled === false,
+         'a folder that is not there yet leaves its button greyed out');
+    t.ok(!field('', 'Fixed'), 'a row whose missing files are all there is hidden');
+    const row = (opts, label) => ns(opts).some(x => x.props && x.props.label === label);
+    t.ok(row('', 'Under gone'), 'a row under a button row shows, even with its buttons greyed out');
+    t.ok(!row('', 'Under presets') && row(on, 'Under presets'),
+         'and one further down follows the toggle above the button row');
+
+    const inline = (opts, label) => walk(field(opts, label)).some(x => x.type === 'div' && x.props.className === 'MSCXBtns');
+    t.ok(inline('', 'Guide') && field('', 'Guide').props.inlineWrap === undefined,
+         'one button sits beside the label');
+    t.ok(inline('', 'Pair') && field('', 'Pair').props.inlineWrap === undefined
+         && buttons('', 'Pair').map(b => b.props.children).join() === 'Show,Help',
+         'and so do two');
+    const tools = buttons('', 'Tools');
+    t.ok(tools.map(b => b.props.children).join() === 'Mods,Settings,Reset', 'a row can hold three buttons, in order');
+    t.ok(buttons('', 'Four').map(b => b.props.children).join() === 'A,B,C,D', 'or four');
+    if (live.MSCXUI && live.MSCXUI.ct) {
+      for (const label of ['Tools', 'Four']) {
+        const [top, under] = pair('', label).props.children;
+        const group = walk(under).find(x => x.type === 'ButtonGroup');
+        t.ok(top.type === 'Field' && !walk(top).some(x => x.type === 'Button') && !!group && group.props.fullWidth === true
+             && walk(group).filter(x => x.type === 'Button').length === buttons('', label).length,
+             label + ': more than two buttons get a full-width row under the label, the way Steam shows presets');
+      }
+      t.ok(pair('', 'Tools').props.children[0].props.description === 'Three of them.',
+           'with the description staying under the label, above the buttons');
+    } else {
+      for (const label of ['Tools', 'Four'])
+        t.ok(field('', label).props.inlineWrap === 'shift-children-below' && !pair('', label),
+             label + ": without Steam's full-width row, more than two buttons wrap under the label");
+    }
+    tools[0].props.onClick();
+    tools[1].props.onClick();
+    t.ok(opened[opened.length - 1] === 'folder /Users/x/presets'
+         && JSON.stringify(ran) === '["Protonish.PluginRun#1 287700 NOTPROTON_TOOLS\\n1"]',
+         'each opens its own folder, or asks Proton-ish to run its script for this game');
+    t.ok(tools[0].props.disabled === false && tools[1].props.disabled === false && tools[2].props.disabled === true,
+         'and each is greyed out on its own until it can be used');
+    buttons('', 'Four')[3].props.onClick();
+    t.ok(ran[ran.length - 1] === 'Protonish.PluginRun#1 287700 NOTPROTON_FOUR\n3', 'the fourth button says it is the fourth');
+    const provider = walk(field('', 'Guide')).find(x => x.type === 'SettingsProvider');
+    if (live.MSCXUI && live.MSCXUI.Si)
+      t.ok(provider && provider.props.value.strButtonClassName === undefined && !!button('', 'Guide'),
+           "inside Steam's settings section, the button keeps the modern button style");
+    else
+      t.ok(!provider && !!button('', 'Guide'), "without Steam's settings context, the button is drawn as it is");
+
+    const french = { ...live, document: { documentElement: { lang: 'french' } } };
+    const { render: PF } = panel(emit, form, french, { feats: PBUTTONS });
+    const fr = walk(walk(PF({ details: details('') })).find(x => x.type === 'Field' && x.props.label === 'Pair'))
+      .filter(x => x.type === 'Button').map(b => b.props.children).join();
+    t.ok(fr === 'Montrer,Help', 'a translation can name only some buttons, and the rest keep their own text');
   }
 
   let r = nodes('');

@@ -31,6 +31,8 @@ static const np_conf_spec_t kPlugin[] = {
     { "launch", 16, 0 },     { "present", 16, 0 },
     { "prelaunch", 1, 0 },   { "postexit", 1, 0 },    { "name", 1, 0 },
     { "graphics_backends", 1, 0 }, { "processes", 8, 0 },
+    { "open", 4, 0 },        { "run", 4, 0 },         { "button", 4, 0 },
+    { "missing", 4, 0 },
     { NULL, 0, 0 }
 };
 
@@ -38,7 +40,7 @@ static const np_conf_spec_t kPlugin[] = {
 static const np_conf_spec_t kLang[] = {
     { "name", 1, 0 },    { "label", 1, 0 },  { "description", 1, 0 }, { "description_on", 16, 0 },
     { "group", 1, 0 },   { "suffix", 1, 0 }, { "choice", 16, 0 },     { "launch", 16, 0 },
-    { "improves", 128, 0 }, { "needed_for", 128, 0 },
+    { "improves", 128, 0 }, { "needed_for", 128, 0 }, { "button", 4, 0 },
     { NULL, 0, 0 }
 };
 
@@ -131,21 +133,28 @@ static int conf_tool_match(const char *pat, const char *name) {
     return strcmp(name, pat) == 0;
 }
 
-int np_conf_for_tool(const np_conf_rec_t *list, int count, int r, const char *tool, const char *flavor) {
+int np_conf_tools_rec(const np_conf_rec_t *list, int count, int r) {
     for (int depth = 0; r >= 0 && r < count && depth <= 32; depth++) {
-        const char *n, *v, *dep;
-        int named = 0;
-        for (int it = 0; np_conf_next(&list[r], &it, &n, &v);) {
-            if (strcmp(n, "compatible_with") != 0 && strcmp(n, "tools") != 0) continue;
-            named = 1;
-            if (conf_tool_match(v, tool) || conf_tool_match(v, flavor)) return 1;
-        }
-        if (named) return 0;
-        if (!(dep = np_conf_get(&list[r], "depends"))) break;
+        if (np_conf_get(&list[r], "compatible_with") || np_conf_get(&list[r], "tools")) return r;
+        const char *dep = np_conf_get(&list[r], "depends");
+        if (!dep) break;
         int next = -1;
         for (int i = 0; i < count && next < 0; i++)
             if (strcmp(list[i].id, dep) == 0) next = i;
         r = next;
+    }
+    return -1;
+}
+
+int np_conf_for_tool(const np_conf_rec_t *list, int count, int r, const char *tool, const char *flavor) {
+    int t = np_conf_tools_rec(list, count, r);
+    if (t >= 0) {
+        const char *n, *v;
+        for (int it = 0; np_conf_next(&list[t], &it, &n, &v);) {
+            if (strcmp(n, "compatible_with") != 0 && strcmp(n, "tools") != 0) continue;
+            if (conf_tool_match(v, tool) || conf_tool_match(v, flavor)) return 1;
+        }
+        return 0;
     }
     static const char *const fallback[] = { "rosetta", "fex" };
     for (int i = 0; i < 2; i++)
@@ -353,6 +362,32 @@ static int conf_present_ok(const char *v) {
     return 1;
 }
 
+// The open field takes an https page or a local path. The run and missing fields take only a local path.
+static int conf_open_ok(const char *v, int pages) {
+    size_t n = strlen(v);
+    int web = strncmp(v, "https://", 8) == 0;
+    if (web && !pages) return 0;
+    if (n > (web ? 2047u : 1023u) || (web ? n == 8 : !n) || (!web && (strstr(v, "..") || strstr(v, "://"))))
+        return 0;
+    for (size_t i = 0; i < n; i++)
+        if ((unsigned char)v[i] < 0x20 || v[i] == 0x7f || (web && v[i] == ' ')) return 0;
+    return 1;
+}
+
+static int conf_button_ok(const char *v) {
+    size_t n = strlen(v);
+    if (n > 64) return 0;
+    for (size_t i = 0; i < n; i++)
+        if ((unsigned char)v[i] < 0x20 || v[i] == 0x7f) return 0;
+    return 1;
+}
+
+// nothing on a button row turns on, so no env, inject and so on
+static const char *const kButtonFields[] = {
+    "label", "description", "type", "open", "run", "button", "missing", "depends", "group", "section",
+    "compatible_with", "tools", "apps", "present", "graphics_backends", "hide_crossover", "name", NULL
+};
+
 static int conf_env_ok(const char *v) {
     const char *eq = strchr(v, '=');
     if (!eq || eq == v) return 0;
@@ -556,6 +591,18 @@ static const char *conf_schema(const np_conf_rec_t *rec, np_conf_kind kind,
             *detail = "graphics_backends";
             return NP_CONF_BAD_VALUE;
         }
+        if (strcmp(n, "open") == 0 && !conf_open_ok(v, 1)) {
+            *detail = "open";
+            return NP_CONF_BAD_VALUE;
+        }
+        if ((strcmp(n, "run") == 0 || strcmp(n, "missing") == 0) && !conf_open_ok(v, 0)) {
+            *detail = n;
+            return NP_CONF_BAD_VALUE;
+        }
+        if (strcmp(n, "button") == 0 && !conf_button_ok(v)) {
+            *detail = "button";
+            return NP_CONF_BAD_VALUE;
+        }
     }
     // Checked last ala compat_run.sh
     for (it = 0; np_conf_next(rec, &it, &n, &v);) {
@@ -584,7 +631,34 @@ static const char *conf_schema(const np_conf_rec_t *rec, np_conf_kind kind,
     }
 
     type = np_conf_get(rec, "type");
+    if (!type || strcmp(type, "button") != 0) {
+        if (np_conf_get(rec, "open") || np_conf_get(rec, "run") || np_conf_get(rec, "button")
+            || np_conf_get(rec, "missing")) {
+            *detail = np_conf_get(rec, "open") ? "open" : np_conf_get(rec, "run") ? "run"
+                    : np_conf_get(rec, "button") ? "button" : "missing";
+            return NP_CONF_NOT_FOR_TYPE;
+        }
+    }
     if (!type) return NULL;
+    if (strcmp(type, "button") == 0) {
+        for (it = 0; np_conf_next(rec, &it, &n, &v);) {
+            const char *const *ok = kButtonFields;
+            while (*ok && strcmp(*ok, n) != 0) ok++;
+            if (!*ok) {
+                *detail = n;
+                return NP_CONF_NOT_FOR_TYPE;
+            }
+        }
+        int actions = np_conf_count(rec, "open") + np_conf_count(rec, "run");
+        int labels = np_conf_count(rec, "button");
+        if (!actions) {
+            *detail = "open";
+            return NP_CONF_REQUIRED;
+        }
+        // Each button needs text if there's more than one.
+        if (actions > 4 || (labels != actions && !(actions == 1 && !labels))) return NP_CONF_BUTTON_SHAPE;
+        return NULL;
+    }
     values = np_conf_count(rec, "choice");
     mn = np_conf_get(rec, "min");
     mx = np_conf_get(rec, "max");

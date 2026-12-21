@@ -458,6 +458,14 @@ NP_CONF_NAMES
     sub(/^ +/, "", t)
     return length(t) <= 200 && t !~ /[\001-\037\177]/
   }
+  # The open field takes an https page or a local path. The run and missing fields take only a local path.
+  function openok(s, pages,   web) {
+    web = substr(s, 1, 8) == "https://"
+    if (web && !pages) return 0
+    if (length(s) > (web ? 2047 : 1023) || (web ? length(s) == 8 : s == "")) return 0
+    if (!web && (index(s, "..") || index(s, "://"))) return 0
+    return s !~ /[\001-\037\177]/ && !(web && index(s, " "))
+  }
   function presentok(s) { return s != "" && length(s) <= 255 && substr(s, 1, 1) != "/" && !index(s, "..") && s !~ /[\001-\037\177]/ }
   function launchok(s,   eq, f) {
     eq = index(s, "=")
@@ -498,7 +506,7 @@ NP_CONF_NAMES
     return top || s ~ /[^.\/]/
   }
   function refuse(scope, c, d) { printf "!\t%s\t%s%s%s\n", scope, c, (d == "" ? "" : ":"), d }
-  function schema(   i, f, t, values, mn, mx, st, df, rcs) {
+  function schema(   i, f, t, values, mn, mx, st, df, rcs, actions, labels) {
     for (i = 1; i <= nreq; i++)
       if (!(req[i] in cnt)) { detail = req[i]; return "missing-required" }
     if (kind == "variant") {
@@ -527,6 +535,9 @@ NP_CONF_NAMES
       if (names[i] == "group" && !groupok(vals[i])) { detail = "group"; return "bad-value" }
       if (names[i] == "name" && (vals[i] == "" || length(vals[i]) > 64 || vals[i] ~ /[\001-\037\177]/)) { detail = "name"; return "bad-value" }
       if (names[i] == "graphics_backends" && !backendsok(vals[i])) { detail = "graphics_backends"; return "bad-value" }
+      if (names[i] == "open" && !openok(vals[i], 1)) { detail = "open"; return "bad-value" }
+      if ((names[i] == "run" || names[i] == "missing") && !openok(vals[i], 0)) { detail = names[i]; return "bad-value" }
+      if (names[i] == "button" && (length(vals[i]) > 64 || vals[i] ~ /[\001-\037\177]/)) { detail = "button"; return "bad-value" }
       if (names[i] == "processes" && (vals[i] == "" || length(vals[i]) > 64 || vals[i] ~ /[\001-\037\177]/ || vals[i] ~ /[\/\\,|:]/)) { detail = "processes"; return "bad-value" }
     }
     for (i = 1; i <= nkv; i++)
@@ -535,8 +546,20 @@ NP_CONF_NAMES
     if (("patch" in cnt) && length(id) >= 64) { detail = ""; return "bad-id" }
     if (("depends" in cnt) && !idok(first["depends"])) { detail = "depends"; return "bad-value" }
     if (("section" in cnt) && first["section"] != "dev") { detail = "section"; return "bad-value" }
+    if (!("type" in cnt) || first["type"] != "button")
+      if (("open" in cnt) || ("run" in cnt) || ("button" in cnt) || ("missing" in cnt)) { detail = (("open" in cnt) ? "open" : ("run" in cnt) ? "run" : ("button" in cnt) ? "button" : "missing"); return "not-for-type" }
     if (!("type" in cnt)) return ""
     t = first["type"]
+    # nothing on a button row turns on, so no env, inject and so on
+    if (t == "button") {
+      for (i = 1; i <= nkv; i++)
+        if (!(names[i] in buttonok)) { detail = names[i]; return "not-for-type" }
+      actions = cnt["open"] + cnt["run"]; labels = cnt["button"]
+      if (!actions) { detail = "open"; return "missing-required" }
+      # Each button needs text if there'\''s more than one.
+      if (actions > 4 || (labels != actions && !(actions == 1 && !labels))) return "button-shape"
+      return ""
+    }
     values = ("choice" in cnt) ? cnt["choice"] : 0
     mn = ("min" in cnt); mx = ("max" in cnt); st = ("step" in cnt); df = ("default" in cnt)
     if (t == "choice") {
@@ -587,8 +610,10 @@ NP_CONF_NAMES
   BEGIN {
     nkv = 0; records = 0; id = ""; code = ""; detail = ""
     if (kind == "plugin") {
-      split("label description description_on section on off depends requires inject env overrides stage stage32 tools type choice min max step default suffix hide_crossover apps patch variants group improves needed_for launcher launch present prelaunch postexit compatible_with name graphics_backends processes", f, " ")
-      split("1 1 16 1 1 1 1 4 1 16 1 1 1 8 1 16 1 1 1 1 1 1 128 16 8 1 128 128 1 16 16 1 1 8 1 1 8", m, " ")
+      split("label description description_on section on off depends requires inject env overrides stage stage32 tools type choice min max step default suffix hide_crossover apps patch variants group improves needed_for launcher launch present prelaunch postexit compatible_with name graphics_backends processes open run button missing", f, " ")
+      split("1 1 16 1 1 1 1 4 1 16 1 1 1 8 1 16 1 1 1 1 1 1 128 16 8 1 128 128 1 16 16 1 1 8 1 1 8 4 4 4 4", m, " ")
+      split("label description type open run button missing depends group section compatible_with tools apps present graphics_backends hide_crossover name", b, " ")
+      for (i in b) buttonok[b[i]] = 1
       split("label", req, " "); nreq = 1
     } else {
       split("label variant src dst build remove apps", f, " ")
@@ -1369,15 +1394,6 @@ np_env_reserved() {
   esac
   return 1
 }
-
-np_feat_dir="$np_support/plugins"
-np_saved_libs=${NOTPROTON_PLUGIN_LIBS-}
-np_feat_log() {
-  echo "=== $* ===" >> "$log" 2>&1 || true
-}
-np_conf_feat_table=$(np_conf_normalise "$np_feat_dir" "" plugin "${np_config:+$np_config/plugins}") || np_conf_feat_table=""
-np_conf_log "$np_conf_feat_table" plugins
-
 np_feat_first() {
   np_conf_value "$np_conf_feat_table" "$1" "$2"
 }
@@ -1386,32 +1402,6 @@ np_feat_requires() {
     np_feat_req=$(np_home_path "$np_feat_req")
     [ -f "$np_feat_req" ] && { printf '%s' "$np_feat_req"; break; }
   done
-}
-np_feat_vgood=" "
-np_feat_vbad=" "
-np_feat_bad_variant() {
-  for np_feat_bv in $(np_conf_values "$np_conf_feat_table" "$1" variants); do
-    case "$np_feat_vgood" in (*" $np_feat_bv "*) continue ;; esac
-    case "$np_feat_vbad" in (*" $np_feat_bv "*) return 0 ;; esac
-    np_v_quiet=1
-    if ! np_variant_for_tool "$np_feat_bv"; then
-      np_v_quiet=""
-      continue
-    fi
-    if np_variant_read "$np_feat_bv"; then
-      np_feat_vgood="$np_feat_vgood$np_feat_bv "
-    else
-      np_feat_vbad="$np_feat_vbad$np_feat_bv "
-      np_v_quiet=""
-      return 0
-    fi
-    np_v_quiet=""
-  done
-  return 1
-}
-np_feat_installed() {
-  { [ -z "$(np_feat_first "$1" requires)" ] || [ -n "$(np_feat_requires "$1")" ]; } &&
-    ! np_feat_bad_variant "$1"
 }
 np_feat_env_expand() {
   np_feat_xr=${1#*=}
@@ -1432,7 +1422,7 @@ np_feat_env_expand() {
   printf '%s' "$np_feat_xo"
 }
 np_feat_portable() {
-  for np_feat_pf in stage overrides patch variants launcher prelaunch postexit; do
+  for np_feat_pf in stage stage32 overrides patch variants launcher prelaunch postexit; do
     [ -z "$(np_feat_first "$1" "$np_feat_pf")" ] || return 1
   done
 }
@@ -1471,9 +1461,41 @@ $np_feat_shv
 NP_FEAT_SHARED
   [ -n "$np_feat_sh" ]
 }
+np_feat_defaults_read() {
+  printf ' %s ' "$(LC_ALL=C sed -n "s/^$np_feat_os \\(NOTPROTON_[A-Z0-9_]*\\)\$/\\1/p" \
+    "$np_support/plugin-defaults" 2>/dev/null | tr '\n' ' ')"
+}
+np_feat_default_ok() {
+  [ -z "$(np_feat_first "$1" type)" ] && [ -z "$(np_feat_first "$1" launch)" ] || return 1
+  np_feat_don=$(np_feat_first "$1" on)
+  np_feat_doff=$(np_feat_first "$1" off)
+  [ "${np_feat_don:-1}" != "${np_feat_doff:-0}" ] || return 1
+  [ "$2" = macos ] || return 0
+  np_feat_portable "$1" && [ -z "$(np_feat_first "$1" present)" ] || return 1
+  np_feat_denv=$(np_conf_values "$np_conf_feat_table" "$1" env)
+  if [ "$(np_feat_first "$1" inject)" = 1 ] && [ -n "$(np_feat_first "$1" requires)" ]; then
+    np_feat_dlib=$(np_feat_requires "$1")
+    [ -z "$np_feat_dlib" ] || ! np_pe_file "$np_feat_dlib" || return 1
+  else
+    [ -n "$np_feat_denv" ] || return 1
+  fi
+  while IFS= read -r np_feat_de; do
+    [ -z "$np_feat_de" ] || ! np_env_reserved "${np_feat_de%%=*}" || return 1
+  done <<NP_FEAT_DENV
+$np_feat_denv
+NP_FEAT_DENV
+}
+np_feat_defaulted() {
+  case "$np_feat_defaults" in (*" $1 "*) ;; (*) return 1 ;; esac
+  np_feat_default_ok "$1" "$np_feat_os" || return 1
+  np_feat_dapps=$(np_conf_values "$np_conf_feat_table" "$1" apps)
+  [ -z "$np_feat_dapps" ] || printf '%s\n' "$np_feat_dapps" | grep -qxF -- "${app_id:-}"
+}
 np_feat_switched() {
   eval "np_feat_sv=\${$1-}"
-  if [ -n "$(np_feat_first "$1" type)" ]; then
+  np_feat_sty=$(np_feat_first "$1" type)
+  [ "$np_feat_sty" != button ] || return 1
+  if [ -n "$np_feat_sty" ]; then
     # shellcheck disable=SC2154 # eval assigns np_feat_sv above
     [ -z "$np_feat_sv" ] || return 0
     case "$1" in
@@ -1486,20 +1508,11 @@ np_feat_switched() {
     return
   fi
   np_feat_son=$(np_feat_first "$1" on)
+  [ -n "$np_feat_sv" ] || ! np_feat_defaulted "$1" || return 0
   [ "$np_feat_sv" = "${np_feat_son:-1}" ] || np_feat_shared_on "$1"
 }
-np_tab=$(printf '\t')
 np_pe_file() {
   [ "$(od -An -v -tx1 -N2 "$1" 2>/dev/null | tr -d ' \n')" = 4d5a ]
-}
-# PE32+ x86_64 (64 86, then 0b 02) or PE32 i386 (4c 01, then 0b 01), after the "PE\0\0" at e_lfanew.
-np_pe_loadable() {
-  np_pe_at=$(od -An -v -tu4 -j60 -N4 "$1" 2>/dev/null | tr -d ' \n')
-  case "$np_pe_at" in ("" | *[!0-9]*) return 1 ;; esac
-  [ "$np_pe_at" -le 4096 ] || return 1
-  np_pe_m=$(od -An -v -tx1 -j"$np_pe_at" -N6 "$1" 2>/dev/null | tr -d ' \n')
-  np_pe_o=$(od -An -v -tx1 -j$((np_pe_at + 24)) -N2 "$1" 2>/dev/null | tr -d ' \n')
-  [ "$np_pe_m$np_pe_o" = 5045000064860b02 ] || [ "$np_pe_m$np_pe_o" = 504500004c010b01 ]
 }
 np_macho_has_arch() {
   case "$2" in
@@ -1555,6 +1568,53 @@ NP_FEAT_TOOLS
   return 1
 }
 
+np_feat_dir="$np_support/plugins"
+np_saved_libs=${NOTPROTON_PLUGIN_LIBS-}
+np_feat_log() {
+  echo "=== $* ===" >> "$log" 2>&1 || true
+}
+np_conf_feat_table=$(np_conf_normalise "$np_feat_dir" "" plugin "${np_config:+$np_config/plugins}") || np_conf_feat_table=""
+np_conf_log "$np_conf_feat_table" plugins
+
+np_feat_vgood=" "
+np_feat_vbad=" "
+np_feat_bad_variant() {
+  for np_feat_bv in $(np_conf_values "$np_conf_feat_table" "$1" variants); do
+    case "$np_feat_vgood" in (*" $np_feat_bv "*) continue ;; esac
+    case "$np_feat_vbad" in (*" $np_feat_bv "*) return 0 ;; esac
+    np_v_quiet=1
+    if ! np_variant_for_tool "$np_feat_bv"; then
+      np_v_quiet=""
+      continue
+    fi
+    if np_variant_read "$np_feat_bv"; then
+      np_feat_vgood="$np_feat_vgood$np_feat_bv "
+    else
+      np_feat_vbad="$np_feat_vbad$np_feat_bv "
+      np_v_quiet=""
+      return 0
+    fi
+    np_v_quiet=""
+  done
+  return 1
+}
+np_feat_installed() {
+  { [ -z "$(np_feat_first "$1" requires)" ] || [ -n "$(np_feat_requires "$1")" ]; } &&
+    ! np_feat_bad_variant "$1"
+}
+np_feat_os=windows
+np_feat_defaults=$(np_feat_defaults_read)
+np_tab=$(printf '\t')
+# PE32+ x86_64 (64 86, then 0b 02) or PE32 i386 (4c 01, then 0b 01), after the "PE\0\0" at e_lfanew.
+np_pe_loadable() {
+  np_pe_at=$(od -An -v -tu4 -j60 -N4 "$1" 2>/dev/null | tr -d ' \n')
+  case "$np_pe_at" in ("" | *[!0-9]*) return 1 ;; esac
+  [ "$np_pe_at" -le 4096 ] || return 1
+  np_pe_m=$(od -An -v -tx1 -j"$np_pe_at" -N6 "$1" 2>/dev/null | tr -d ' \n')
+  np_pe_o=$(od -An -v -tx1 -j$((np_pe_at + 24)) -N2 "$1" 2>/dev/null | tr -d ' \n')
+  [ "$np_pe_m$np_pe_o" = 5045000064860b02 ] || [ "$np_pe_m$np_pe_o" = 504500004c010b01 ]
+}
+
 np_d3dmetal_ok() {
   [ "${wine_unix##*/}" != aarch64-unix ] ||
     [ -f "${wine_unix%/lib/wine/*}/lib/apple_gptk/wine/aarch64-windows/d3d11.dll" ]
@@ -1577,7 +1637,9 @@ np_feat_active() {
   case " $np_feat_skipped " in (*" $1 "*) return 1 ;; esac
   np_feat_for_tool "$1" || return 1
   np_feat_for_backend "$1" || return 1
-  np_feat_switched "$1" || return 1
+  if [ "$2" -eq 0 ] || [ "$(np_feat_first "$1" type)" != button ]; then
+    np_feat_switched "$1" || return 1
+  fi
   np_feat_installed "$1" || return 1
   np_feat_present "$1" || return 1
   np_feat_adep=$(np_feat_first "$1" depends)
@@ -3772,6 +3834,9 @@ verify_runner() {
     [ -f "$CX_ROOT/lib/wine/$arch/$name" ] && continue
     echo "=== runner is missing $arch/$name, set up the runner in Proton-ish ===" >> "$log" 2>&1 || true
   done
+  if [ -d "$CX_ROOT/lib/wine/aarch64-unix" ] && [ ! -f "$CX_ROOT/lib/wine/aarch64-windows/lsteamclient.dll" ]; then
+    echo "=== runner is missing aarch64-windows/lsteamclient.dll, set up the runner in Proton-ish ===" >> "$log" 2>&1 || true
+  fi
 }
 install_lsteamclient_trigger() {
   src="$bridge_src/i386-windows/lsteamclient.dll"
@@ -4194,6 +4259,7 @@ install_bundle() (
   rm -rf "$loader_work" || true
 )
 runner_stamp() {
+  echo "layout 2"
   if [ -d "$wine_unix/wine.app" ]; then
     set -- "$wine_unix/wine.app/Contents" "$wine_unix/wine.app/Contents/MacOS" \
       "$wine_unix/wine.app/Contents/MacOS/wine"
@@ -4215,7 +4281,11 @@ install_game_runner() (
     for f in "$CX_ROOT/lib"/*; do
       [ "${f##*/}" = wine ] || ln -s "$f" "$clone/lib/${f##*/}" || exit 1
     done
-    cp -cR "$CX_ROOT/lib/wine" "$clone/lib/wine" || exit 1
+    mkdir -p "$clone/lib/wine" || exit 1
+    for f in "$CX_ROOT/lib/wine"/*; do
+      [ "${f##*/}" = "${wine_unix##*/}" ] || ln -s "$f" "$clone/lib/wine/${f##*/}" || exit 1
+    done
+    cp -cR "$wine_unix" "$clone/lib/wine/${wine_unix##*/}" || exit 1
     clone_app="$clone/lib/wine/${wine_unix##*/}/wine.app"
     if [ ! -d "$clone_app" ]; then
       mkdir -p "$clone_app/Contents/MacOS" || exit 1
@@ -4225,11 +4295,9 @@ install_game_runner() (
         case "${f##*/}" in wine|wine.app) continue ;; esac
         ln -s "../../../${f##*/}" "$clone_app/Contents/MacOS/${f##*/}" || exit 1
       done
+      rm -f "${clone_app%/*}/wine" && ln -s wine.app/Contents/MacOS/wine "${clone_app%/*}/wine" || exit 1
     fi
     rm -rf "$clone_app/Contents/_CodeSignature" || exit 1
-    if [ -d "$clone/lib/wine/aarch64-windows" ]; then
-      cp -c "$clone/lib/wine/x86_64-windows/lsteamclient.dll" "$clone/lib/wine/aarch64-windows/" || exit 1
-    fi
     printf '%s\n' "$stamp" > "$clone/.stamp" || exit 1
     rm -rf "$game_runner" && mv "$clone" "$game_runner" || exit 1
     /usr/bin/tmutil addexclusion "$game_runner" >> "$log" 2>&1 || true
@@ -4475,7 +4543,7 @@ np_postexit_run() {
 while IFS= read -r np_feat_key; do
   [ -n "$np_feat_key" ] || continue
   if ! np_feat_installed "$np_feat_key"; then
-    if np_feat_switched "$np_feat_key"; then
+    if np_feat_for_tool "$np_feat_key" && np_feat_switched "$np_feat_key"; then
       if np_feat_bad_variant "$np_feat_key"; then
         np_variant_read "$np_feat_bv" || true
         np_feat_log "$np_feat_key skipped, variant $np_feat_bv can't be used"
@@ -4485,11 +4553,17 @@ while IFS= read -r np_feat_key; do
     fi
     continue
   fi
-  if np_feat_switched "$np_feat_key" && ! np_feat_for_backend "$np_feat_key"; then
+  if np_feat_for_tool "$np_feat_key" && np_feat_switched "$np_feat_key" && ! np_feat_for_backend "$np_feat_key"; then
     np_feat_log "$np_feat_key is on but is skipped as it isn't for the $(np_feat_backend) graphics backend"
     continue
   fi
+  eval "np_feat_dv=\${$np_feat_key-}"
+  if [ -n "$np_feat_dv" ] && np_feat_defaulted "$np_feat_key" && np_feat_for_tool "$np_feat_key" \
+    && ! np_feat_switched "$np_feat_key"; then
+    np_feat_log "$np_feat_key is turned off for this game"
+  fi
   np_feat_active "$np_feat_key" 0 || continue
+  [ -n "$np_feat_dv" ] || ! np_feat_defaulted "$np_feat_key" || np_feat_log "$np_feat_key is on by default"
 
   if [ "$(np_feat_first "$np_feat_key" inject)" = 1 ]; then
     np_feat_lib=$(np_feat_requires "$np_feat_key")

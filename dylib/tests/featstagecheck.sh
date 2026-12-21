@@ -9,7 +9,7 @@ conf=$(awk '/^np_conf_normalise\(\) \(/ { f = 1 }
             f { print }
             /^np_conf_log\(\) \{/ { g = 1 }
             g && /^}$/ { exit }' "$SRC")
-block=$(sed -n '/^shortcut_game_id() {/,/^}$/p; /^np_feat_dir=/,/^np_feat_list=/p; /^np_env_reserved() {/,/^}$/p
+block=$(sed -n '/^shortcut_game_id() {/,/^}$/p; /^np_env_reserved() {/,/^np_feat_list=/p
                 /^np_clone() {/,/^# A variant can bring/p
                 /^stage_step="plugins"$/,/^game_cwd=/p' "$SRC")
 case "$conf$block" in
@@ -461,6 +461,32 @@ rm -f "$work/lib/feat.dylib"
 out=$(run NOTPROTON_PARENT=1 NOTPROTON_CHILD=1)
 ok "nor does a child of a parent not installed" "$(line "$out" 1)|$(line "$out" 2)" "steamclient=n;lsteamclient=b|"
 fat_dylib "$work/lib/feat.dylib"
+
+reset
+conf 10-toggle.conf <<EOF
+[NOTPROTON_TOP]
+label = Top
+overrides = top=n
+EOF
+conf 20-button.conf <<EOF
+[NOTPROTON_TOP_FILES]
+label = Files
+type = button
+open = Documents
+depends = NOTPROTON_TOP
+EOF
+conf 30-under.conf <<EOF
+[NOTPROTON_UNDER_BUTTON]
+label = Under
+depends = NOTPROTON_TOP_FILES
+overrides = under=n
+EOF
+out=$(run NOTPROTON_TOP=1 NOTPROTON_UNDER_BUTTON=1)
+ok "a row under a button row applies while the toggle above it is on" "$(line "$out" 1)" "steamclient=n;lsteamclient=b;top=n;under=n"
+out=$(run NOTPROTON_UNDER_BUTTON=1)
+ok "and not while it's off" "$(line "$out" 1)" "steamclient=n;lsteamclient=b"
+out=$(run NOTPROTON_TOP=1 NOTPROTON_TOP_FILES=1)
+ok "a button row does nothing set on its own" "$(line "$out" 1)" "steamclient=n;lsteamclient=b;top=n"
 
 reset
 # A value is as long as a line allows now; only the line and the caps still bind.
@@ -1077,6 +1103,78 @@ out=$(game_exe="/games/G/a,b.exe" run_game NOTPROTON_DLL=1)
 ok "but the processes the plugin names still get it" \
    "$(printf '%s\n' "$out" | grep '^NOTPROTON_PLUGIN_DLLS=' | cut -f2)" "Real Game.exe,other.exe"
 rm -f "$host"
+
+echo "== plugins on by default"
+reset
+pd="$work/Library/Application Support/protonish/plugin-defaults"
+conf 10-dflt.conf <<EOF
+[NOTPROTON_DFLT]
+label = Default
+requires = $work/lib/feat.dylib
+inject = 1
+env = DFLT_SET=1
+EOF
+conf 20-dflt-child.conf <<EOF
+[NOTPROTON_DFLT_CHILD]
+label = Child
+depends = NOTPROTON_DFLT
+overrides = dchild=n
+EOF
+conf 30-dflt-off.conf <<EOF
+[NOTPROTON_DFLT_OFF]
+label = Off value
+off = no
+overrides = doff=n
+EOF
+conf 40-dflt-app.conf <<EOF
+[NOTPROTON_DFLT_APP]
+label = For one game
+apps = 220
+overrides = dapp=n
+EOF
+printf 'windows NOTPROTON_DFLT\nwindows NOTPROTON_DFLT_CHILD\nwindows NOTPROTON_DFLT_APP\n' > "$pd"
+: > "$work/log"
+out=$(run app_id=10)
+ok "a row on by default for Windows games is on without a launch option" "$(line "$out" 2)|$(line "$out" 3)" \
+   "$work/lib/feat.dylib|DFLT_SET=1"
+ok "which the log says" "$(grep -c 'NOTPROTON_DFLT is on by default' "$work/log")" "1"
+ok "a sub-option on by default goes in with its parent" "$(line "$out" 1)" "steamclient=n;lsteamclient=b;dchild=n"
+out=$(run app_id=220)
+ok "a row for some games is on by default for those" "$(line "$out" 1)" "steamclient=n;lsteamclient=b;dchild=n;dapp=n"
+out=$(run app_id=10 NOTPROTON_DFLT=0)
+ok "a game turns it off with the row's key set to 0" "$(line "$out" 2)|$(line "$out" 3)" "|"
+ok "which keeps its sub-option out as well" "$(line "$out" 1)" "steamclient=n;lsteamclient=b"
+ok "which the log says" "$(grep -c 'NOTPROTON_DFLT is turned off for this game' "$work/log")" "1"
+out=$(run app_id=10 NOTPROTON_DFLT_CHILD=0)
+ok "a game can turn the sub-option off on its own" "$(line "$out" 1)|$(line "$out" 2)" \
+   "steamclient=n;lsteamclient=b|$work/lib/feat.dylib"
+printf 'windows NOTPROTON_DFLT_OFF\n' > "$pd"
+out=$(run app_id=10)
+ok "a row with an off value is on by default too" "$(line "$out" 1)" "steamclient=n;lsteamclient=b;doff=n"
+out=$(run app_id=10 NOTPROTON_DFLT_OFF=no)
+ok "and the off value turns it off" "$(line "$out" 1)" "steamclient=n;lsteamclient=b"
+printf 'macos NOTPROTON_DFLT_OFF\n' > "$pd"
+out=$(run app_id=10)
+ok "a macOS line doesn't turn a row on for Windows games" "$(line "$out" 1)" "steamclient=n;lsteamclient=b"
+conf 50-dflt-gone.conf <<EOF
+[NOTPROTON_DFLT_GONE]
+label = Missing for another tool
+compatible_with = fex
+requires = $work/lib/gone.dylib
+inject = 1
+EOF
+conf 60-dflt-launch.conf <<EOF
+[NOTPROTON_DFLT_LAUNCH]
+label = Launch choices
+launch = Launcher = launcher.exe =
+overrides = dlaunch=n
+EOF
+printf 'windows NOTPROTON_DFLT_GONE\nwindows NOTPROTON_DFLT_LAUNCH\n' > "$pd"
+: > "$work/log"
+out=$(run app_id=10)
+ok "a row with launch choices isn't on by default" "$(line "$out" 1)" "steamclient=n;lsteamclient=b"
+ok "a row for another tool says nothing about its missing files" "$(grep -c 'NOTPROTON_DFLT_GONE' "$work/log")" "0"
+rm -f "$pd"
 
 echo "== plugins in the config folder"
 cfg="$work/cfg/plugins"

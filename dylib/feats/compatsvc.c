@@ -14,6 +14,7 @@
 
 #include "compatsvc.h"
 #include "compat.h"
+#include "conf.h"
 #include "defaults.h"
 #include "prefixstate.h"
 #include "webui.h"
@@ -38,6 +39,7 @@
 #define ROUTE_SET_TOOL_DEFAULTS    "Protonish.SetToolDefaults#1"
 #define ROUTE_APPLY_TOOL_DEFAULTS  "Protonish.ApplyToolDefaults#1"
 #define ROUTE_SET_SHOW_ALL         "Protonish.SetShowAllPlugins#1"
+#define ROUTE_SET_PLUGIN_DEFAULT   "Protonish.SetPluginDefault#1"
 #define ROUTE_DISMISS_FIXES        "Protonish.DismissFixes#1"
 #define ROUTE_DISMISS_MARK         "Protonish.DismissMark#1"
 #define ROUTE_SET_FIX_NOTICES      "Protonish.SetFixNotices#1"
@@ -45,6 +47,7 @@
 #define ROUTE_PLUGIN_LAUNCH        "Protonish.PluginLaunch#1"
 #define ROUTE_PLUGIN_LAUNCH_PICK   "Protonish.PluginLaunchPick#1"
 #define ROUTE_PLUGIN_PRESENT       "Protonish.PluginPresent#1"
+#define ROUTE_PLUGIN_RUN           "Protonish.PluginRun#1"
 
 // Mangled RTTI names of the message types. A client that builds the CompatManager
 // page compiles these without registering the service, so the vtables are there to
@@ -433,12 +436,14 @@ static int get_plugins(uintptr_t request, uintptr_t response) {
 
 // Runs argv with nothing of Steam's environment, so neither the insert nor Steam's own
 // variables reach the child. Waits for it, which is short for everything started here.
-static int run_detached(char *const argv[]) {
+// extra is up to 4 more env vars or NULL
+static int run_detached_with(char *const argv[], char *const extra[]) {
     const char *home = np_home_dir();
     char env_home[PATH_MAX + 8], env_tmp[PATH_MAX + 8];
     snprintf(env_home, sizeof env_home, "HOME=%s", home ? home : "/");
     snprintf(env_tmp, sizeof env_tmp, "TMPDIR=%s", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
-    char *envp[] = { env_home, env_tmp, "PATH=/usr/bin:/bin:/usr/sbin:/sbin", NULL };
+    char *envp[8] = { env_home, env_tmp, "PATH=/usr/bin:/bin:/usr/sbin:/sbin", NULL };
+    for (int i = 0, n = 3; extra && i < 4 && extra[i]; i++) envp[n++] = extra[i];
 
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;
@@ -461,6 +466,10 @@ static int run_detached(char *const argv[]) {
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+static int run_detached(char *const argv[]) {
+    return run_detached_with(argv, NULL);
 }
 
 // The shell backgrounds the app and exits, so the rebuild belongs to launchd and outlives
@@ -543,6 +552,44 @@ static int open_prefix_log(uintptr_t request, uintptr_t response) {
     return answer_json(response, appid, opened ? "{\"opened\":true}" : "{\"error\":\"log\"}");
 }
 
+// runs in the background, log trimmed at 256 KB
+#define PLUGIN_RUN_SCRIPT \
+    "log=$1; shift; [ -d \"${log%/*}\" ] || log=/dev/null; cd \"$HOME\" || exit 1; " \
+    "[ \"$(stat -f %z \"$log\" 2>/dev/null || echo 0)\" -le 262144 ] || : > \"$log\"; " \
+    "\"$0\" button \"$@\" >> \"$log\" 2>&1 < /dev/null &"
+
+static int plugin_run(uintptr_t request, uintptr_t response) {
+    uint32_t has_bits = *(const uint32_t *)(request + REQ_HAS_BITS_OFF);
+    uint32_t appid    = (has_bits & SPECIFY_HAS_APPID)
+                      ? *(const uint32_t *)(request + SPECIFY_APPID_OFF) : 0;
+    const char *what  = string_field(request + SPECIFY_TOOL_NAME_OFF);
+    char script[PATH_MAX], target[PATH_MAX], app[16], log[PATH_MAX], row[NP_CONF_ID_MAX], num[2];
+    (void)response;
+    if (!appid || !np_pluginlaunch_script(appid, what, script, sizeof script, target, sizeof target)) {
+        NP_WARN("compatsvc: app %u has no button script for %s", appid, what ? what : "nothing");
+        return RESULT_FAIL;
+    }
+    np_prefix_state_t st;
+    if (!read_state(appid, &st)) memset(&st, 0, sizeof st);
+    if (st.compatdata[0]) snprintf(log, sizeof log, "%s/protonish-run.log", st.compatdata);
+    else snprintf(log, sizeof log, "/dev/null");
+    snprintf(app, sizeof app, "%u", appid);
+    // np_pluginlaunch_script checked `what` already
+    const char *nl = strchr(what, '\n');
+    snprintf(row, sizeof row, "%.*s", (int)(nl - what), what);
+    snprintf(num, sizeof num, "%c", nl[1]);
+    char env_app[32], env_data[PATH_MAX + 32], env_tool[NP_PREFIX_FIELD_MAX + 32], env_target[PATH_MAX + 32];
+    snprintf(env_app, sizeof env_app, "NOTPROTON_APPID=%u", appid);
+    snprintf(env_data, sizeof env_data, "NOTPROTON_COMPATDATA=%s", st.compatdata);
+    snprintf(env_tool, sizeof env_tool, "NOTPROTON_TOOL=%s", st.tool);
+    snprintf(env_target, sizeof env_target, "NOTPROTON_TARGET=%s", target);
+    char *extra[] = { env_app, env_data, env_tool, env_target, NULL };
+    char *argv[] = { "/bin/sh", "-c", PLUGIN_RUN_SCRIPT, script, log, app, row, num, NULL };
+    if (!run_detached_with(argv, extra)) return RESULT_FAIL;
+    NP_LOG("compatsvc: app %u runs %s", appid, script);
+    return RESULT_OK;
+}
+
 static int set_defaults(uintptr_t request, uintptr_t response) {
     uint32_t has_bits = *(const uint32_t *)(request + REQ_HAS_BITS_OFF);
     uint32_t runner   = (has_bits & SPECIFY_HAS_APPID)
@@ -613,7 +660,19 @@ static int plugin_key_ok(const char *k, size_t n) {
     return 1;
 }
 
-// Settings reuses appid for this: 1 hides the Fixes for This Game alert, 2 hides the needed-fix highlight.
+// AppId 1 = Windows games 2 = macOS games 3 = both
+static int set_plugin_default(uintptr_t request, uintptr_t response) {
+    uint32_t has_bits = *(const uint32_t *)(request + REQ_HAS_BITS_OFF);
+    uint32_t on       = (has_bits & SPECIFY_HAS_APPID)
+                      ? *(const uint32_t *)(request + SPECIFY_APPID_OFF) : 0;
+    const char *id    = string_field(request + SPECIFY_TOOL_NAME_OFF);
+    (void)response;
+    if (!plugin_key_ok(id, strlen(id)) || on > (NP_PLUGIN_DEFAULT_WINDOWS | NP_PLUGIN_DEFAULT_MACOS))
+        return RESULT_FAIL;
+    return np_defaults_save_plugin(id, on) ? RESULT_OK : RESULT_FAIL;
+}
+
+// AppId 1 = hide the Fixes for This Game alert 2 = hide the needed-fix highlight 3 = both
 static int set_fix_notices(uintptr_t request, uintptr_t response) {
     uint32_t has_bits = *(const uint32_t *)(request + REQ_HAS_BITS_OFF);
     uint32_t hidden   = (has_bits & SPECIFY_HAS_APPID)
@@ -751,6 +810,9 @@ void np_compatsvc_register(const struct mach_header_64 *mh, intptr_t slide,
         || !np_webui_register_route(ROUTE_SET_SHOW_ALL, specify_request, specify_response,
                                     set_show_all))
         NP_WARN("compatsvc: the Settings page cannot save default compatibility settings");
+    if (!np_webui_register_route(ROUTE_SET_PLUGIN_DEFAULT, specify_request, specify_response,
+                                 set_plugin_default))
+        NP_WARN("compatsvc: plugin toggles in Settings won't save without %s", ROUTE_SET_PLUGIN_DEFAULT);
     if (!np_webui_register_route(ROUTE_DISMISS_FIXES, specify_request, specify_response,
                                  dismiss_fixes))
         NP_WARN("compatsvc: dismissing a game's fixes cannot be saved");
@@ -775,6 +837,8 @@ void np_compatsvc_register(const struct mach_header_64 *mh, intptr_t slide,
         NP_WARN("compatsvc: plugins can't offer launch choices for shortcuts");
     if (!np_webui_register_route(ROUTE_PLUGIN_PRESENT, request, response, plugin_present))
         NP_WARN("compatsvc: plugin rows that need a file stay hidden");
+    if (!np_webui_register_route(ROUTE_PLUGIN_RUN, specify_request, specify_response, plugin_run))
+        NP_WARN("compatsvc: plugin buttons can't run their scripts");
 
     uintptr_t notification = np_rtti_vptr(mh, slide, text_base, text_size,
                                           TYPE_STATE_CHANGED);
