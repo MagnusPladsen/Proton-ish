@@ -143,3 +143,4 @@ on [Releases](https://github.com/MagnusPladsen/Proton-ish/releases).
 - 2026-12-18: NotProton 196a80e merged (see the release notes for the upstream changes).
 - 2026-12-21: Games on Highball and CrossOver can use the microphone (fixes #203). NotProton 1.3.2 merged: Steam Input permission notice for macOS 27.3, Run Program DLL address fix, plugin buttons and plugins on by default (see the release notes for the upstream changes).
 - 2026-12-22: NotProton f4e3aae merged (see the release notes for the upstream changes).
+- 2026-12-28: NotProton 1.3.3 merged: CrossOver Preview 20261223 (27.0.0.41531) support, Steam Overlay raw mouse input fixes for CrossOver Preview 20261223, and removal of the temporary Mafia 2 fix.
